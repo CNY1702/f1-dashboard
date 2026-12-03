@@ -9,3 +9,6 @@ cache/
 f1_cache/
 *.pkl
 *.sqlite
+
+*.pyc
+.DS_Store
