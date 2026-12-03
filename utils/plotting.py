@@ -1,5 +1,5 @@
-"""Plotting helpers: consistent chart rendering config and the shared figure
-builders for the telemetry subplot stack and track-map scatter layouts."""
+"""Plotting & presentation helpers: broadcast-grade dark theme, consistent
+chart rendering, shared figure builders, and auto-generated insight callouts."""
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -8,6 +8,14 @@ import streamlit as st
 
 from .data_loader import COMPOUND_COLORS
 
+# --- THEME PALETTE ---
+F1_CRIMSON = "#E10600"
+TELEMETRY_CYAN = "#00D2BE"
+OBSIDIAN_CARD = "#101418"
+OBSIDIAN_BORDER = "#1E242B"
+TEXT_PRIMARY = "#F2F4F6"
+TEXT_MUTED = "#9AA3AB"
+
 PLOTLY_CONFIG = {
     "responsive": True,
     "scrollZoom": False,
@@ -15,6 +23,161 @@ PLOTLY_CONFIG = {
 }
 
 DARK_TEMPLATE = "plotly_dark"
+
+# Page-level CSS: obsidian card surfaces, accent borders, mobile-first grids.
+PAGE_CSS = f"""
+<style>
+    :root {{
+        --f1-crimson: {F1_CRIMSON};
+        --telemetry-cyan: {TELEMETRY_CYAN};
+        --obsidian-card: {OBSIDIAN_CARD};
+        --obsidian-border: {OBSIDIAN_BORDER};
+    }}
+
+    /* Global canvas: deep carbon background */
+    .stApp {{
+        background: linear-gradient(180deg, #0B0E11 0%, #101418 100%);
+    }}
+    .block-container {{ padding-top: 3.25rem; max-width: 1500px; }}
+
+    /* Obsidian card surfaces for expanders, dataframes, metrics */
+    div[data-testid="stExpander"], div[data-testid="stDataFrame"],
+    div[data-testid="stMetric"] {{
+        background: {OBSIDIAN_CARD};
+        border: 1px solid {OBSIDIAN_BORDER};
+        border-radius: 12px;
+        padding: 6px 8px;
+    }}
+
+    /* Accent the metric value with telemetry cyan, label in muted gray */
+    div[data-testid="stMetricValue"] {{ color: {TEXT_PRIMARY}; font-size: 1.35rem !important; }}
+    div[data-testid="stMetricLabel"] {{ color: {TEXT_MUTED}; font-size: 0.85rem !important; }}
+    div[data-testid="stMetric"] {{ border-top: 2px solid {TELEMETRY_CYAN}33; }}
+
+    /* Tabs: wrap gracefully on phones, active tab carries crimson underline */
+    button[data-baseweb="tab"] {{
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+        white-space: normal !important;
+        font-size: 0.9rem !important;
+        color: {TEXT_MUTED};
+        border-bottom: 3px solid transparent;
+    }}
+    button[data-baseweb="tab"][aria-selected="true"] {{
+        color: {TEXT_PRIMARY} !important;
+        border-bottom: 3px solid {F1_CRIMSON} !important;
+    }}
+
+    /* Insight callout cards */
+    .insight-card {{
+        background: linear-gradient(135deg, {OBSIDIAN_CARD} 0%, #171E25 100%);
+        border: 1px solid {OBSIDIAN_BORDER};
+        border-left: 4px solid {TELEMETRY_CYAN};
+        border-radius: 10px;
+        padding: 10px 14px;
+        margin-bottom: 6px;
+    }}
+    .insight-card .insight-title {{
+        color: {TELEMETRY_CYAN};
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        margin-bottom: 4px;
+    }}
+    .insight-card .insight-body {{ color: {TEXT_PRIMARY}; font-size: 0.95rem; }}
+    .insight-card .insight-body b, .insight-card .insight-body strong {{ color: {TEXT_PRIMARY}; }}
+    .insight-card .team-badge {{
+        display: inline-block;
+        width: 10px; height: 10px;
+        border-radius: 3px;
+        margin-right: 6px;
+        vertical-align: middle;
+    }}
+    .insight-card.crimson {{ border-left-color: {F1_CRIMSON}; }}
+    .insight-card.crimson .insight-title {{ color: {F1_CRIMSON}; }}
+
+    /* Race hero banner */
+    .race-hero {{
+        background: linear-gradient(100deg, #0B0E11 55%, rgba(225,6,0,0.18) 100%);
+        border: 1px solid {OBSIDIAN_BORDER};
+        border-left: 5px solid {F1_CRIMSON};
+        border-radius: 14px;
+        padding: 18px 22px;
+        margin-bottom: 14px;
+    }}
+    .race-hero .hero-season {{
+        color: {TELEMETRY_CYAN};
+        font-size: 0.8rem;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+    }}
+    .race-hero .hero-title {{
+        color: {TEXT_PRIMARY};
+        font-size: 2.1rem;
+        font-weight: 800;
+        line-height: 1.15;
+        margin: 2px 0 10px 0;
+    }}
+    .race-hero .hero-facts {{
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+        color: {TEXT_MUTED};
+        font-size: 0.92rem;
+    }}
+    .race-hero .hero-facts .fact b {{ color: {TEXT_PRIMARY}; }}
+    .race-hero .winner-chip {{
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        background: rgba(255,255,255,0.05);
+        border: 1px solid {OBSIDIAN_BORDER};
+        border-radius: 999px;
+        padding: 4px 12px;
+        color: {TEXT_PRIMARY};
+        font-size: 0.92rem;
+    }}
+    .race-hero .winner-chip .badge {{
+        width: 12px; height: 12px;
+        border-radius: 4px;
+        display: inline-block;
+    }}
+
+    /* Teammate head-to-head stat cards */
+    .h2h-card {{
+        background: {OBSIDIAN_CARD};
+        border: 1px solid {OBSIDIAN_BORDER};
+        border-radius: 12px;
+        padding: 12px 14px;
+        text-align: center;
+    }}
+    .h2h-card .h2h-driver {{ color: {TEXT_MUTED}; font-size: 0.85rem; margin-bottom: 2px; }}
+    .h2h-card .h2h-value {{ color: {TEXT_PRIMARY}; font-size: 1.5rem; font-weight: 700; }}
+    .h2h-card .h2h-sub {{ color: {TEXT_MUTED}; font-size: 0.78rem; }}
+
+    /* Mobile: 4-column KPI rows collapse to a 2x2 grid that never squishes */
+    @media (max-width: 768px) {{
+        .block-container {{
+            padding-top: 3.25rem !important;
+            padding-left: 0.8rem !important;
+            padding-right: 0.8rem !important;
+        }}
+        div[data-testid="column"]:has(> div > div[data-testid="stMetric"]) {{
+            flex: 1 1 45% !important;
+            min-width: 45% !important;
+        }}
+        .race-hero .hero-title {{ font-size: 1.5rem; }}
+        .race-hero {{ padding: 14px 16px; }}
+    }}
+</style>
+"""
+
+
+def inject_theme():
+    """Apply the motorsport dark theme once per app run."""
+    st.markdown(PAGE_CSS, unsafe_allow_html=True)
 
 
 def render_chart(fig, **kwargs):
@@ -25,15 +188,264 @@ def render_chart(fig, **kwargs):
     return st.plotly_chart(fig, **kwargs)
 
 
+def apply_dark_theme(fig, height=None, showlegend=None):
+    """Apply consistent dark chart chrome (backgrounds matched to cards)."""
+    layout = {
+        "template": DARK_TEMPLATE,
+        "paper_bgcolor": OBSIDIAN_CARD,
+        "plot_bgcolor": "rgba(0,0,0,0)",
+        "font": {"color": TEXT_PRIMARY},
+        "title": {"font": {"color": TEXT_PRIMARY}},
+    }
+    if height:
+        layout["height"] = height
+    if showlegend is not None:
+        layout["showlegend"] = showlegend
+    fig.update_layout(**layout)
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Hero banner
+# ---------------------------------------------------------------------------
+
+def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
+                     winner_team, winner_team_color, fastest_abbrev,
+                     fastest_time_str, fastest_compound):
+    """Broadcast-style banner: GP, season, laps, winner chip, fastest lap."""
+    color = winner_team_color or "#666666"
+    winner_html = ""
+    if winner_abbrev:
+        winner_html = (
+            f'<span class="winner-chip">'
+            f'<span class="badge" style="background:{color}"></span>'
+            f'🏆 Winner <b>{winner_abbrev}</b>'
+            f'</span>'
+        )
+    fastest_html = ""
+    if fastest_abbrev:
+        fastest_html = (
+            f'<span class="fact">🟣 Fastest Lap <b>{fastest_abbrev} {fastest_time_str}</b>'
+            + (f' on {fastest_compound}' if fastest_compound and str(fastest_compound) != "nan" else "")
+            + '</span>'
+        )
+    st.markdown(
+        f"""
+        <div class="race-hero">
+            <div class="hero-season">Formula 1 · {year} Season</div>
+            <div class="hero-title">{grand_prix}</div>
+            <div class="hero-facts">
+                <span class="fact">🏁 <b>{total_laps}</b> laps</span>
+                {winner_html}
+                {fastest_html}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Insight callouts
+# ---------------------------------------------------------------------------
+
+def render_insight(label, body_html, accent="cyan"):
+    """One insight card. `body_html` may contain <b> and team-badge spans."""
+    cls = "insight-card crimson" if accent == "crimson" else "insight-card"
+    st.markdown(
+        f'<div class="{cls}"><div class="insight-title">{label}</div>'
+        f'<div class="insight-body">{body_html}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def team_badge_span(team_name):
+    """Inline HTML chip carrying the official constructor color."""
+    from .data_loader import get_team_color
+
+    color = get_team_color(team_name)
+    return f'<span class="team-badge" style="background:{color}"></span>'
+
+
+def compute_insights(session, drivers):
+    """Derive session-level insights for the callout cards.
+
+    Returns (top_speed, top_gainer, best_compound) dicts; each None-safe.
+      - top_speed: fastest speed-trap reading of the race (SpeedST/telemetry)
+      - top_gainer: largest grid->finish position improvement (results)
+      - best_compound: compound with the lowest degradation slope (laps ML-lite)
+    """
+    results = session.results
+    top_speed = None
+    top_gainer = None
+    best_compound = None
+
+    # --- Top speed trap: SpeedST column if present, else telemetry max ---
+    laps = session.laps
+    if "SpeedST" in laps.columns and laps["SpeedST"].notna().any():
+        idx = laps["SpeedST"].idxmax()
+        row = laps.loc[idx]
+        team = None
+        if results is not None and not results.empty and "Abbreviation" in results.columns:
+            match = results[results["Abbreviation"] == row["Driver"]]
+            if not match.empty:
+                team = match.iloc[0].get("TeamName")
+        top_speed = {
+            "driver": row["Driver"],
+            "team": team,
+            "speed": float(row["SpeedST"]),
+        }
+    else:
+        best = None
+        for drv in drivers:
+            _, tel = None, None
+            try:
+                tel = session.get_driver_telemetry(drv)
+            except Exception:
+                tel = None
+            if tel is None or tel.empty or "Speed" not in tel.columns:
+                continue
+            m = tel["Speed"].max()
+            if best is None or m > best[0]:
+                best = (m, drv)
+        if best:
+            team = None
+            if results is not None and not results.empty and "Abbreviation" in results.columns:
+                match = results[results["Abbreviation"] == best[1]]
+                if not match.empty:
+                    team = match.iloc[0].get("TeamName")
+            top_speed = {"driver": best[1], "team": team, "speed": float(best[0])}
+
+    # --- Biggest position gainer: grid -> finish ---
+    if results is not None and not results.empty and {"GridPosition", "Position", "Abbreviation", "TeamName"}.issubset(results.columns):
+        res = results.dropna(subset=["GridPosition", "Position"]).copy()
+        if not res.empty:
+            res["gain"] = res["GridPosition"] - res["Position"]  # positive = gained
+            g = res.loc[res["gain"].idxmax()]
+            if g["gain"] > 0:
+                top_gainer = {
+                    "driver": g["Abbreviation"],
+                    "team": g["TeamName"],
+                    "gain": int(g["gain"]),
+                    "grid": int(g["GridPosition"]),
+                    "finish": int(g["Position"]),
+                }
+
+    # --- Lowest degradation compound: OLS slope of lap time vs tyre life ---
+    if "Compound" in laps.columns and {"TyreLife", "LapTime"}.issubset(laps.columns):
+        slopes = {}
+        for compound, grp in laps.dropna(subset=["TyreLife", "LapTime"]).groupby("Compound"):
+            c = str(compound).upper()
+            if c not in COMPOUND_COLORS:  # skip UNKNOWN etc.
+                continue
+            sec = grp["LapTime"].dt.total_seconds()
+            x = grp["TyreLife"].astype(float)
+            if len(grp) < 8 or x.nunique() < 3:
+                continue
+            slope = float(np_cov_slope(x, sec))
+            slopes[c] = slope
+        if slopes:
+            best_c = min(slopes, key=slopes.get)
+            best_compound = {"compound": best_c, "slope": slopes[best_c], "color": COMPOUND_COLORS[best_c]}
+
+    return top_speed, top_gainer, best_compound
+
+
+def np_cov_slope(x, y):
+    """OLS slope without sklearn: cov(x, y) / var(x)."""
+    import numpy as np
+
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if len(x) < 2 or x.var() == 0:
+        return 0.0
+    return float(np.cov(x, y)[0, 1] / x.var())
+
+
+def render_insight_row(top_speed, top_gainer, best_compound):
+    """Render the three auto-generated insight cards in a horizontal 3-column
+    row (compact on desktop; graceful when some insights are unavailable)."""
+    cards = []
+    if top_speed:
+        badge = team_badge_span(top_speed.get("team"))
+        team_name = top_speed.get("team") or ""
+        cards.append((
+            "⚡ Top Speed Trap",
+            f'{badge}<b>{top_speed["driver"]}</b> hit <b>{top_speed["speed"]:.0f} km/h</b>'
+            + (f' <span style="color:{TEXT_MUTED}">· {team_name}</span>' if team_name else ""),
+            "cyan",
+        ))
+    if top_gainer:
+        badge = team_badge_span(top_gainer.get("team"))
+        team_name = top_gainer.get("team") or ""
+        cards.append((
+            "📈 Biggest Position Gainer",
+            f'{badge}<b>{top_gainer["driver"]}</b> climbed <b>P{top_gainer["grid"]} → P{top_gainer["finish"]}</b>'
+            f' (+{top_gainer["gain"]} places)'
+            + (f' <span style="color:{TEXT_MUTED}">· {team_name}</span>' if team_name else ""),
+            "crimson",
+        ))
+    if best_compound:
+        cards.append((
+            "🛞 Lowest Tire Degradation",
+            f'<span class="team-badge" style="background:{best_compound["color"]}"></span>'
+            f'<b>{best_compound["compound"].title()}</b> held pace best '
+            f'(<b>{best_compound["slope"]:+.3f}s/lap</b> average wear slope across the grid)',
+            "cyan",
+        ))
+
+    if not cards:
+        return
+    cols = st.columns(len(cards))
+    for col, (label, body, accent) in zip(cols, cards):
+        with col:
+            render_insight(label, body, accent=accent)
+
+
+# ---------------------------------------------------------------------------
+# Teammate head-to-head stat cards
+# ---------------------------------------------------------------------------
+
+def render_h2h_cards(d1, d2, stats_d1, stats_d2, team_color):
+    """Paired head-to-head stat cards (qualifying/race/points summary)."""
+    color = team_color or "#666666"
+    cards = []
+    for drv, s in ((d1, stats_d1), (d2, stats_d2)):
+        cards.append(f"""
+        <div class="h2h-card">
+            <div class="h2h-driver"><b>{drv}</b></div>
+            <div class="h2h-value">P{s["finish"]}</div>
+            <div class="h2h-sub">Finished (Grid P{s["grid"]}) · {s["points"]:.0f} pts</div>
+            <div class="h2h-sub">Fastest lap {s["fastest"]}</div>
+            <div class="h2h-sub">Avg race pace {s["avg_pace"]}</div>
+        </div>
+        """)
+    st.markdown(
+        f'<div style="display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;">'
+        f'<div>{cards[0]}</div>'
+        f'<div style="color:{TEXT_MUTED};font-weight:800;font-size:1.1rem;">VS</div>'
+        f'<div>{cards[1]}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Shared figure builders
+# ---------------------------------------------------------------------------
+
 def style_track_map(fig, height=700, marker_size=4):
     """Shared layout for GPS track-map scatter plots (square axes, no axes)."""
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
     fig.update_traces(marker=dict(size=marker_size))
     fig.update_layout(
         template=DARK_TEMPLATE,
+        paper_bgcolor=OBSIDIAN_CARD,
+        plot_bgcolor="rgba(0,0,0,0)",
         xaxis=dict(showgrid=False, zeroline=False, visible=False),
         yaxis=dict(showgrid=False, zeroline=False, visible=False),
         height=height,
+        font={"color": TEXT_PRIMARY},
     )
     return fig
 
@@ -46,10 +458,6 @@ def normalize_brake_series(brake_series):
         return brake_series.astype(int)
     return brake_series
 
-
-# ---------------------------------------------------------------------------
-# Telemetry subplot stack (speed / throttle / brake / gear [, delta])
-# ---------------------------------------------------------------------------
 
 def build_telemetry_figure(
     tel_1,
@@ -99,7 +507,7 @@ def build_telemetry_figure(
         subplot_titles=subplot_titles,
     )
 
-    solo_colors = {"Throttle": "#00D2BE", "Brake": "#FF3333", "Gear": "#FFF200"}
+    solo_colors = {"Throttle": TELEMETRY_CYAN, "Brake": F1_CRIMSON, "Gear": "#FFF200"}
 
     def add_pair(row, y1, y2, name_1, name_2, color_a, color_b, shape=None, fill=None, scattergl=True):
         scatter_cls = go.Scattergl if scattergl else go.Scatter
@@ -120,7 +528,6 @@ def build_telemetry_figure(
             )
             fig.add_trace(trace_b, row=row, col=1)
         elif fill:
-            # Solo view: fill the single trace
             fig.data[-1].fill = fill
 
     b1 = normalize_brake_series(tel_1["Brake"]) if "Brake" in tel_1.columns else None
@@ -173,6 +580,9 @@ def build_telemetry_figure(
     fig.update_layout(
         template=DARK_TEMPLATE, height=height, hovermode="x unified",
         showlegend=compare,
+        paper_bgcolor=OBSIDIAN_CARD,
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"color": TEXT_PRIMARY},
     )
     return fig
 
@@ -187,3 +597,29 @@ def compound_color_for(compound, default="#888888"):
     if compound is None or (isinstance(compound, float) and pd.isna(compound)):
         return default
     return COMPOUND_COLORS.get(str(compound).upper(), default)
+
+
+def driver_line_colors(session, drivers_list, fallback_palette=None):
+    """Official constructor color per driver, for consistent multi-driver charts.
+
+    Teammates sharing a team get alternating lightness so traces stay distinct.
+    """
+    from .data_loader import get_team_color
+
+    palette = fallback_palette or ["#66B2FF", "#FFFFFF", "#FFD166", "#C77DFF"]
+    team_seen = {}
+    colors = {}
+    for drv in drivers_list:
+        team = None
+        results = session.results
+        if results is not None and not results.empty and "Abbreviation" in results.columns:
+            match = results[results["Abbreviation"] == drv]
+            if not match.empty:
+                team = match.iloc[0].get("TeamName")
+        color = get_team_color(team)
+        n = team_seen.get(team, 0)
+        team_seen[team] = n + 1
+        if n > 0:
+            color = palette[(n - 1) % len(palette)]
+        colors[drv] = color
+    return colors

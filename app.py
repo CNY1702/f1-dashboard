@@ -22,9 +22,17 @@ from utils.data_loader import (
 )
 from utils.plotting import (
     compound_color_map,
+    compute_insights,
+    driver_line_colors,
+    inject_theme,
     render_chart,
+    render_h2h_cards,
+    render_insight_row,
+    render_race_hero,
     style_track_map,
     build_telemetry_figure,
+    F1_CRIMSON,
+    TELEMETRY_CYAN,
 )
 from utils.telemetry_math import (
     compute_delta_time,
@@ -46,37 +54,8 @@ except Exception:
 # --- STREAMLIT PAGE CONFIG ---
 st.set_page_config(page_title="F1 Telemetry Dashboard", layout="wide")
 
-# Mobile Responsive CSS Optimization
-st.markdown("""
-<style>
-    /* Allow tab labels to wrap gracefully on narrow phone screens */
-    button[data-baseweb="tab"] {
-        padding-left: 10px !important;
-        padding-right: 10px !important;
-        white-space: normal !important;
-        font-size: 0.9rem !important;
-    }
-
-    /* Responsive metric font sizes to prevent truncation */
-    div[data-testid="stMetricValue"] {
-        font-size: 1.35rem !important;
-    }
-    div[data-testid="stMetricLabel"] {
-        font-size: 0.85rem !important;
-    }
-
-    /* Optimize main content padding on mobile */
-    @media (max-width: 768px) {
-        .block-container {
-            padding-top: 1.5rem !important;
-            padding-left: 0.8rem !important;
-            padding-right: 0.8rem !important;
-        }
-    }
-</style>
-""", unsafe_allow_html=True)
-
-st.title("🏎️ Formula 1 Race & Telemetry Dashboard")
+# Motorsport dark theme: obsidian cards, F1 crimson/cyan accents, mobile grid
+inject_theme()
 
 # --- SIDEBAR CONTROLS ---
 st.sidebar.header("Session Settings")
@@ -121,6 +100,73 @@ if not has_laps:
     st.stop()
 
 drivers = sorted(session.laps["Driver"].dropna().unique().tolist())
+
+# --- RACE HERO BANNER ---
+results_df = session.results
+winner_abbrev = winner_name = winner_team = winner_team_color = None
+if results_df is not None and not results_df.empty and "Position" in results_df.columns:
+    winner_row_res = results_df[results_df["Position"] == 1]
+    if not winner_row_res.empty:
+        w = winner_row_res.iloc[0]
+        winner_abbrev = w.get("Abbreviation")
+        winner_name = w.get("FullName", winner_abbrev)
+        winner_team = w.get("TeamName")
+        winner_team_color = w.get("TeamColor")
+        if winner_team_color and not str(winner_team_color).startswith("#"):
+            winner_team_color = f"#{winner_team_color}"
+        if not winner_team_color:
+            winner_team_color = get_team_color(winner_team)
+
+fastest_overall = None
+try:
+    fastest_overall = session.laps.pick_fastest()
+except Exception:
+    pass
+fastest_abbrev = fastest_time_str = fastest_compound = None
+if fastest_overall is not None and pd.notna(fastest_overall.get("LapTime")):
+    fastest_abbrev = fastest_overall.get("Driver")
+    fastest_time_str = lap_time_str(fastest_overall)
+    fastest_compound = fastest_overall.get("Compound")
+
+try:
+    total_race_laps_hero = int(session.laps["LapNumber"].dropna().max())
+except Exception:
+    total_race_laps_hero = 0
+
+render_race_hero(
+    grand_prix, year, total_race_laps_hero,
+    winner_abbrev, winner_name, winner_team, winner_team_color,
+    fastest_abbrev, fastest_time_str, fastest_compound,
+)
+
+# --- AUTO-GENERATED KEY TAKEAWAY CALLOUTS (3-column row beneath the hero) ---
+top_speed_i, top_gainer_i, best_compound_i = compute_insights(session, drivers)
+if top_speed_i or top_gainer_i or best_compound_i:
+    st.markdown("#### 🎯 Race Key Takeaways")
+    render_insight_row(top_speed_i, top_gainer_i, best_compound_i)
+
+# --- ONBOARDING GUIDE FOR NEWCOMERS ---
+with st.expander("🌱 How to Read F1 Telemetry (New Here?)", expanded=False):
+    c_g1, c_g2, c_g3 = st.columns(3)
+    with c_g1:
+        st.markdown(
+            f"**📈 Speed Trace**\n\nThe top line is car speed along the lap. "
+            f"Peaks are straights ({TELEMETRY_CYAN}); dips are corners. "
+            f"Two overlapping traces show who carries more speed through each turn."
+        )
+    with c_g2:
+        st.markdown(
+            f"**🟢 Throttle / 🔴 Brake**\n\nThrottle shows how hard the right foot is pressed "
+            f"(100% = full power). Brake bars mark heavy braking zones — deeper, later braking "
+            f"usually wins the corner exit."
+        )
+    with c_g3:
+        st.markdown(
+            "**⚙️ Gear & Delta**\n\nGear steps show shift points. The delta line tells you "
+            "how far ahead (negative) or behind (positive) one driver is versus the other "
+            "at every point of the lap."
+        )
+    st.caption("💡 Start with the **Speed Telemetry** tab for lap traces, then explore Track Map heatmaps and Tire Degradation.")
 
 # --- TAB LAYOUT ---
 tab_track, tab_stints, tab_telemetry, tab_positions, tab_deg, tab_standings, tab_teammates, tab_ideal = st.tabs([
@@ -511,7 +557,9 @@ def render_positions_tab():
         st.info("Please select at least one driver to display position changes.")
         return
 
-    fig_bump = px.line(filtered_pos, x="LapNumber", y="Position", color="Driver", markers=True, title=f"Position Changes: {grand_prix} ({year})")
+    fig_bump = px.line(filtered_pos, x="LapNumber", y="Position", color="Driver", markers=True,
+                       title=f"Position Changes: {grand_prix} ({year})",
+                       color_discrete_map=driver_line_colors(session, drivers))
     fig_bump.update_yaxes(autorange="reversed", dtick=1)
     fig_bump.update_xaxes(dtick=5)
     fig_bump.update_layout(template="plotly_dark", height=650)
@@ -769,15 +817,25 @@ def render_teammates_tab():
     d1_best = d1_laps['LapTimeSeconds'].min() if not d1_laps.empty else None
     d2_best = d2_laps['LapTimeSeconds'].min() if not d2_laps.empty else None
 
-    col1, col2, col3, col4 = st.columns(4)
-    with col1:
-        st.metric(f"{d1} Finish Position", f"P{info_d1.get('Position', 'N/A')}", f"Grid: P{info_d1.get('GridPosition', 'N/A')}")
-    with col2:
-        st.metric(f"{d2} Finish Position", f"P{info_d2.get('Position', 'N/A')}", f"Grid: P{info_d2.get('GridPosition', 'N/A')}")
-    with col3:
-        st.metric(f"{d1} Fastest Lap", fmt_lap_time(d1_best))
-    with col4:
-        st.metric(f"{d2} Fastest Lap", fmt_lap_time(d2_best))
+    # --- HEAD-TO-HEAD STAT CARDS (constructor-colored) ---
+    team_color = get_team_color(selected_team, fallback="#FF5733")
+
+    def _h2h_stats(drv, info, best, own_laps):
+        avg = own_laps['LapTimeSeconds'].mean() if not own_laps.empty and own_laps['LapTimeSeconds'].notna().any() else None
+        return {
+            "finish": int(info.get('Position')) if pd.notna(info.get('Position')) else 0,
+            "grid": int(info.get('GridPosition')) if pd.notna(info.get('GridPosition')) else 0,
+            "points": float(info.get('Points', 0) or 0),
+            "fastest": fmt_lap_time(best),
+            "avg_pace": fmt_lap_time(avg),
+        }
+
+    render_h2h_cards(
+        d1, d2,
+        _h2h_stats(d1, info_d1, d1_best, d1_laps),
+        _h2h_stats(d2, info_d2, d2_best, d2_laps),
+        team_color,
+    )
 
     merged_laps = pd.concat([d1_laps, d2_laps])
     if not merged_laps.empty and merged_laps['LapTimeSeconds'].notna().any():
@@ -788,7 +846,7 @@ def render_teammates_tab():
             color='Driver',
             title=f"Race Pace Comparison: {d1} vs {d2} ({selected_team})",
             labels={'LapNumber': 'Lap Number', 'LapTimeSeconds': 'Lap Time (seconds)'},
-            color_discrete_map={d1: '#FF5733', d2: '#33C1FF'},
+            color_discrete_map=driver_line_colors(session, [d1, d2]),
         )
         fig_battle.update_layout(template='plotly_dark', hovermode='x unified')
         render_chart(fig_battle)
@@ -811,26 +869,29 @@ def render_teammates_tab():
             fig_delta.update_layout(template='plotly_dark')
             render_chart(fig_delta)
 
-    # --- FASTEST LAP TELEMETRY OVERLAY ---
+    # --- STINT PACE BY COMPOUND ---
     st.markdown("---")
-    st.subheader(f"⚡ Head-to-Head Fastest Lap Telemetry: {d1} vs {d2}")
-
-    lap_d1, tel_d1 = get_telemetry_for_driver(session, d1)
-    lap_d2, tel_d2 = get_telemetry_for_driver(session, d2)
-
-    if tel_d1 is not None and tel_d2 is not None and not tel_d1.empty and not tel_d2.empty:
-        c1 = get_team_color(selected_team, fallback="#FF5733")
-        c2 = "#FFFFFF"
-
-        fig_telem = build_telemetry_figure(
-            tel_d1, tel_d2,
-            driver_1=d1, driver_2=d2,
-            color_1=c1, color_2=c2,
-            height=850,
+    st.subheader("🛞 Stint Pace by Tire Compound")
+    stint_pace = clean_laps[clean_laps['Driver'].isin([d1, d2])].dropna(subset=['Stint'])
+    if not stint_pace.empty and 'Compound' in stint_pace.columns and stint_pace['LapTimeSeconds'].notna().any():
+        fig_stint_pace = px.bar(
+            stint_pace.groupby(['Driver', 'Stint', 'Compound'], as_index=False)['LapTimeSeconds'].mean(),
+            x='Stint', y='LapTimeSeconds', color='Driver',
+            barmode='group',
+            title=f"Average Lap Time per Stint: {d1} vs {d2}",
+            labels={'LapTimeSeconds': 'Avg Lap Time (s)', 'Stint': 'Stint'},
+            color_discrete_map=driver_line_colors(session, [d1, d2]),
         )
-        render_chart(fig_telem)
+        fig_stint_pace.update_layout(template='plotly_dark')
+        render_chart(fig_stint_pace)
     else:
-        st.info(f"Detailed fastest-lap telemetry traces unavailable for {d1} or {d2} in this session.")
+        st.info("No stint pace data available for this pair.")
+
+    st.info(
+        f"⚡ Want the trace overlays? Head to the **📈 Speed Telemetry** tab and enable "
+        f"**Compare with another driver** to see {d1} vs {d2} speed/throttle/brake traces "
+        f"and the lap time delta."
+    )
 
 
 # 8. THEORETICAL OPTIMAL LAP ANALYZER
