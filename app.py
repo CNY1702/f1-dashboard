@@ -23,11 +23,14 @@ from utils.data_loader import (
 from utils.plotting import (
     compound_color_map,
     compute_insights,
+    compute_quali_insights,
     driver_line_colors,
     inject_theme,
     render_chart,
     render_h2h_cards,
     render_insight_row,
+    render_quali_hero,
+    render_quali_insight_row,
     render_race_hero,
     style_track_map,
     build_telemetry_figure,
@@ -39,6 +42,7 @@ from utils.telemetry_math import (
     detect_corners,
     fmt_lap_time,
     get_telemetry_for_driver,
+    lap_time_seconds,
     lap_time_str,
     match_corners_for_comparison,
 )
@@ -80,8 +84,17 @@ grand_prix = st.sidebar.selectbox(
     index=default_gp_idx,
 )
 
+session_type_label = st.sidebar.radio(
+    "Session Type",
+    ["Race", "Qualifying"],
+    horizontal=True,
+    help="Race mode shows the full race telemetry dashboard; "
+         "Qualifying mode shows pole, Q1/Q2/Q3 classification and hot-lap battles.",
+)
+session_type = "R" if session_type_label == "Race" else "Q"
+
 with st.spinner("Fetching F1 session data..."):
-    session, load_error = load_session(year, grand_prix)
+    session, load_error = load_session(year, grand_prix, session_type=session_type)
 
 has_laps = False
 if session is not None and load_error is None:
@@ -92,14 +105,318 @@ if session is not None and load_error is None:
         has_laps = False
 
 if not has_laps:
-    st.error(f"⚠️ No session data available for the **{year} {grand_prix}**.")
-    st.info(
-        "This race either hasn't taken place yet or official timing data has not been published by Formula 1. "
-        "Please select a past Grand Prix from the sidebar."
-    )
+    if session_type == "Q":
+        st.error(f"⚠️ No Qualifying data available for the **{year} {grand_prix}**.")
+        st.info(
+            "This Grand Prix's Qualifying hasn't been exported to the offline dataset yet "
+            "(run `python export_2026_showcase.py --session quali`), and no live "
+            "qualifying session could be loaded. Switch back to **Race** mode to keep "
+            "exploring this race."
+        )
+    else:
+        st.error(f"⚠️ No session data available for the **{year} {grand_prix}**.")
+        st.info(
+            "This race either hasn't taken place yet or official timing data has not been published by Formula 1. "
+            "Please select a past Grand Prix from the sidebar."
+        )
     st.stop()
 
 drivers = sorted(session.laps["Driver"].dropna().unique().tolist())
+
+# ===========================================================================
+# QUALIFYING MODE: dedicated hero, takeaways, and 3 quali tabs. Race mode
+# below remains untouched.
+# ===========================================================================
+if session_type == "Q":
+    results_df = session.results
+
+    pole_abbrev = pole_name = pole_team = pole_team_color = None
+    pole_lap_str = q3_cutoff_str = None
+    if results_df is not None and not results_df.empty and "Position" in results_df.columns:
+        pole_row = results_df[results_df["Position"] == 1]
+        if not pole_row.empty:
+            p = pole_row.iloc[0]
+            pole_abbrev = p.get("Abbreviation")
+            pole_name = p.get("FullName", pole_abbrev)
+            pole_team = p.get("TeamName")
+            pole_team_color = p.get("TeamColor")
+            if pole_team_color and not str(pole_team_color).startswith("#"):
+                pole_team_color = f"#{pole_team_color}"
+            if not pole_team_color:
+                pole_team_color = get_team_color(pole_team)
+
+    # Pole lap: pole sitter's fastest qualifying lap (falls back to session best)
+    try:
+        session_fastest_q = session.laps.pick_fastest()
+    except Exception:
+        session_fastest_q = None
+    if session_fastest_q is not None and pd.notna(session_fastest_q.get("LapTime")):
+        pole_lap_str = lap_time_str(session_fastest_q)
+
+    # Q3 cutoff: fastest lap time that did NOT make the top 10 shootout
+    if results_df is not None and not results_df.empty and "Position" in results_df.columns:
+        outside_top10 = results_df[pd.to_numeric(results_df["Position"], errors="coerce") > 10]
+        if not outside_top10.empty and "Q2" in results_df.columns:
+            q2_times = pd.to_timedelta(outside_top10["Q2"], errors="coerce").dropna()
+            if not q2_times.empty:
+                q3_cutoff_str = fmt_lap_time(q2_times.min().total_seconds())
+
+    render_quali_hero(
+        grand_prix, year,
+        pole_abbrev, pole_name, pole_team, pole_team_color,
+        pole_lap_str, q3_cutoff_str,
+    )
+
+    pole_i, p2_i, top_speed_i = compute_quali_insights(session)
+    if pole_i or p2_i or top_speed_i:
+        st.markdown("#### 🎯 Qualifying Key Takeaways")
+        render_quali_insight_row(pole_i, p2_i, top_speed_i)
+
+    q_tab_class, q_tab_tel, q_tab_battle = st.tabs([
+        "📋 Q1/Q2/Q3 Classification", "📈 Hot-Lap Telemetry & Delta", "👥 Teammate Quali Battle"
+    ])
+
+    # ------------------------------------------------------------------
+    # QUALI TAB 1: Q1/Q2/Q3 classification table
+    # ------------------------------------------------------------------
+    with q_tab_class:
+        st.subheader(f"Qualifying Classification - {grand_prix} ({year})")
+
+        if results_df is None or results_df.empty:
+            st.info("No qualifying classification available for this session.")
+        else:
+            res = results_df.copy()
+
+            def _q_str(val):
+                ts = pd.to_timedelta(val, errors="coerce")
+                if pd.isna(ts):
+                    return ""
+                return fmt_lap_time(ts.total_seconds())
+
+            # Q1/Q2/Q3 columns are optional in the results frame (missing when
+            # the dataset predates quali support); guard every read.
+            q_cols = {"Q1", "Q2", "Q3"}.intersection(res.columns)
+
+            def _min_q(col):
+                if col not in res.columns:
+                    return pd.NaT
+                return pd.to_timedelta(res[col], errors="coerce").min()
+
+            pole_time = _min_q("Q3")
+            if pd.isna(pole_time):
+                pole_time = _min_q("Q2")
+            if pd.isna(pole_time):
+                pole_time = _min_q("Q1")
+
+            # Final time = best of Q1/Q2/Q3; gap computed against the pole time
+            def _best_q(row):
+                vals = pd.to_timedelta(
+                    [row.get("Q3"), row.get("Q2"), row.get("Q1")], errors="coerce"
+                )
+                vals = vals.dropna()
+                return vals.min() if not vals.empty else pd.NaT
+
+            res["_best"] = res.apply(_best_q, axis=1)
+            res = res.sort_values("Position")
+
+            # Elimination zone indicators: bottom 5 of Q1, bottom 5 of Q2
+            q1_elim, q2_elim, q3_cutoff_pos = set(), set(), 10
+            if "Position" in res.columns:
+                positions = pd.to_numeric(res["Position"], errors="coerce")
+                q1_elim = set(res.loc[positions > 15, "Abbreviation"].dropna().tolist())
+                q2_elim = set(res.loc[(positions > 10) & (positions <= 15), "Abbreviation"].dropna().tolist())
+
+            rows = []
+            for _, r in res.iterrows():
+                pos = r.get("Position")
+                try:
+                    pos_int = int(pos)
+                except (TypeError, ValueError):
+                    pos_int = 99
+                abbrev = r.get("Abbreviation", "")
+                gap = ""
+                best = r.get("_best")
+                if pd.notna(best) and pd.notna(pole_time) and best > pole_time:
+                    gap = f"+{(best - pole_time).total_seconds():.3f}s"
+                elif pd.notna(best) and pd.notna(pole_time):
+                    gap = "POLE"
+                zone = ""
+                if abbrev in q1_elim:
+                    zone = "❌ Eliminated in Q1"
+                elif abbrev in q2_elim:
+                    zone = "❌ Eliminated in Q2"
+                elif pos_int <= q3_cutoff_pos:
+                    zone = "✅ Through to Q3"
+                rows.append({
+                    "Pos": pos_int,
+                    "Driver": abbrev,
+                    "Name": r.get("FullName", abbrev),
+                    "Team": r.get("TeamName", ""),
+                    "Q1": _q_str(r.get("Q1")),
+                    "Q2": _q_str(r.get("Q2")),
+                    "Q3": _q_str(r.get("Q3")),
+                    "Gap to Pole": gap,
+                    "Zone": zone,
+                })
+
+            class_df = pd.DataFrame(rows)
+            st.dataframe(class_df, width="stretch", hide_index=True, height=650)
+            st.caption(
+                "❌ Q1: bottom 5 eliminated · ❌ Q2: next 5 eliminated · "
+                "✅ Q3: top-10 shootout. Gap to pole is each driver's best "
+                "qualifying time vs the pole lap."
+            )
+
+    # ------------------------------------------------------------------
+    # QUALI TAB 2: hot-lap telemetry + delta for two drivers
+    # ------------------------------------------------------------------
+    with q_tab_tel:
+        st.subheader("Hot-Lap Telemetry & Delta")
+
+        c1_d, c2_d = st.columns(2)
+        default_d1 = drivers[0]
+        default_d2 = drivers[1] if len(drivers) > 1 else drivers[0]
+        with c1_d:
+            q_driver_1 = st.selectbox("Driver 1", drivers,
+                                      index=drivers.index(default_d1), key="quali_tel_d1")
+        with c2_d:
+            q_driver_2 = st.selectbox("Driver 2", drivers,
+                                      index=drivers.index(default_d2), key="quali_tel_d2")
+
+        lap_1, tel_1 = get_telemetry_for_driver(session, q_driver_1)
+        lap_2, tel_2 = get_telemetry_for_driver(session, q_driver_2)
+
+        if q_driver_1 == q_driver_2:
+            tel_2, lap_2 = None, None
+
+        if tel_1 is None or tel_1.empty:
+            st.warning(f"No qualifying telemetry found for {q_driver_1}.")
+        else:
+            lap_desc_1 = f"Fastest Quali Lap ({lap_time_str(lap_1)})" if lap_time_str(lap_1) else "Fastest Quali Lap"
+            c1 = get_driver_color(session, q_driver_1, fallback="#FF1801")
+
+            if tel_2 is not None and not tel_2.empty:
+                lap_desc_2 = f"Fastest Quali Lap ({lap_time_str(lap_2)})" if lap_time_str(lap_2) else "Fastest Quali Lap"
+                c2 = get_driver_color(session, q_driver_2, fallback="#00D2BE")
+                if c1 == c2:
+                    c2 = "#FFFFFF"
+
+                delta_time, delta_dist = compute_delta_time(tel_1, tel_2, (q_driver_1, q_driver_2))
+                fig_q_tel = build_telemetry_figure(
+                    tel_1, tel_2,
+                    driver_1=q_driver_1, driver_2=q_driver_2,
+                    color_1=c1, color_2=c2,
+                    lap_desc_1=lap_desc_1, lap_desc_2=lap_desc_2,
+                    delta_time=delta_time, delta_dist=delta_dist,
+                )
+                render_chart(fig_q_tel)
+
+                if lap_time_str(lap_1) and lap_time_str(lap_2):
+                    t1s = lap_time_seconds(lap_1)
+                    t2s = lap_time_seconds(lap_2)
+                    if t1s is not None and t2s is not None:
+                        faster, slower = (q_driver_1, q_driver_2) if t1s <= t2s else (q_driver_2, q_driver_1)
+                        st.info(
+                            f"⏱️ **{faster}**'s hot lap was **{abs(t1s - t2s):.3f}s** quicker "
+                            f"than **{slower}**'s across the lap."
+                        )
+            else:
+                if q_driver_1 != q_driver_2:
+                    st.warning(f"No qualifying telemetry found for {q_driver_2}; showing {q_driver_1} only.")
+                fig_q_single = build_telemetry_figure(
+                    tel_1,
+                    driver_1=q_driver_1,
+                    color_1=c1,
+                    lap_desc_1=lap_time_str(lap_1) if lap_1 is not None else "Fastest Quali Lap",
+                )
+                render_chart(fig_q_single)
+
+    # ------------------------------------------------------------------
+    # QUALI TAB 3: teammate qualifying battle
+    # ------------------------------------------------------------------
+    with q_tab_battle:
+        st.subheader("⚔️ Teammate Qualifying Battle")
+
+        if results_df is None or results_df.empty or not {"TeamName", "Abbreviation"}.issubset(results_df.columns):
+            st.info("No paired teammate data available for this session.")
+        else:
+            laps_q = session.laps
+
+            def _q_best(drv):
+                try:
+                    drv_laps = laps_q.pick_driver(drv)
+                except Exception:
+                    return None
+                if drv_laps is None or drv_laps.empty:
+                    return None
+                valid = drv_laps.dropna(subset=["LapTime"])
+                if valid.empty:
+                    return None
+                return valid["LapTime"].min().total_seconds()
+
+            team_counts = results_df.groupby("TeamName")["Abbreviation"].nunique()
+            valid_teams = team_counts[team_counts >= 2].index.tolist()
+
+            if not valid_teams:
+                st.info("No paired teammate data available for this session.")
+            else:
+                battle_rows = []
+                for team in sorted(valid_teams):
+                    teammates = results_df[results_df["TeamName"] == team]["Abbreviation"].tolist()[:2]
+                    if len(teammates) < 2:
+                        continue
+                    d1, d2 = teammates
+                    t1 = _q_best(d1)
+                    t2 = _q_best(d2)
+                    if t1 is None or t2 is None:
+                        continue
+                    faster, slower = (d1, d2) if t1 <= t2 else (d2, d1)
+                    gap = abs(t1 - t2)
+                    battle_rows.append({
+                        "Team": team,
+                        "Faster": faster,
+                        "Slower": slower,
+                        "Gap": gap,
+                        "GapLabel": f"{gap * 1000:.0f}ms" if gap < 0.1 else f"{gap:.3f}s",
+                    })
+
+                if not battle_rows:
+                    st.info("Not enough qualifying times to compare teammates.")
+                else:
+                    battle_df = pd.DataFrame(battle_rows)
+                    battle_df["Label"] = battle_df["Faster"] + " ahead of " + battle_df["Slower"]
+
+                    fig_battle = go.Figure()
+                    for _, r in battle_df.iterrows():
+                        fig_battle.add_trace(go.Bar(
+                            y=[r["Label"]],
+                            x=[r["Gap"]],
+                            orientation="h",
+                            name=r["Team"],
+                            marker=dict(color=get_team_color(r["Team"], fallback="#FF5733")),
+                            text=[r["GapLabel"]],
+                            textposition="outside",
+                            hovertext=f"{r['Team']}: {r['Faster']} vs {r['Slower']} — gap {r['GapLabel']}",
+                            showlegend=False,
+                        ))
+                    fig_battle.update_layout(
+                        title="Teammate Qualifying Gap (smaller bar = closer battle)",
+                        xaxis_title="Qualifying Gap (seconds)",
+                        template="plotly_dark",
+                        height=max(420, len(battle_df) * 45),
+                        paper_bgcolor="#101418",
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        font={"color": "#F2F4F6"},
+                    )
+                    fig_battle.update_yaxes(autorange="reversed")
+                    render_chart(fig_battle)
+
+                    st.caption(
+                        "Each bar shows how far the slower teammate's best qualifying "
+                        "lap was behind the faster one. Bars are colored by constructor."
+                    )
+
+    st.stop()  # Qualifying view ends here; Race mode continues below.
 
 # --- RACE HERO BANNER ---
 results_df = session.results

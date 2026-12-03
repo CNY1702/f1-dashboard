@@ -19,7 +19,7 @@ LAPS_COLUMNS = [
 ]
 RESULTS_COLUMNS = [
     "Abbreviation", "FullName", "TeamName", "Position", "ClassifiedPosition",
-    "GridPosition", "Status", "Points",
+    "GridPosition", "Q1", "Q2", "Q3", "Status", "Points",
 ]
 TELEMETRY_COLUMNS = [
     "Distance", "Speed", "Throttle", "Brake", "nGear", "X", "Y", "Time", "Driver",
@@ -216,9 +216,9 @@ def _read_parquet(path: str, columns):
 
 
 @st.cache_data(show_spinner=False)
-def load_laps(year: int, grand_prix: str):
+def load_laps(year: int, grand_prix: str, session_type: str = "R"):
     """Return the pruned laps DataFrame for the selected GP, or None."""
-    base = _find_offline_base(year, grand_prix)
+    base = _find_offline_base(year, grand_prix, session_type=session_type)
     if base is None:
         return None
     try:
@@ -228,9 +228,9 @@ def load_laps(year: int, grand_prix: str):
 
 
 @st.cache_data(show_spinner=False)
-def load_results(year: int, grand_prix: str):
+def load_results(year: int, grand_prix: str, session_type: str = "R"):
     """Return the pruned results DataFrame for the selected GP, or None."""
-    base = _find_offline_base(year, grand_prix)
+    base = _find_offline_base(year, grand_prix, session_type=session_type)
     if base is None:
         return None
     try:
@@ -240,9 +240,9 @@ def load_results(year: int, grand_prix: str):
 
 
 @st.cache_data(show_spinner=False)
-def load_telemetry(year: int, grand_prix: str):
+def load_telemetry(year: int, grand_prix: str, session_type: str = "R"):
     """Return the pruned telemetry DataFrame for the selected GP, or None."""
-    base = _find_offline_base(year, grand_prix)
+    base = _find_offline_base(year, grand_prix, session_type=session_type)
     if base is None:
         return None
     path = os.path.join(SHOWCASE_DIR, f"{base}_telemetry.parquet")
@@ -254,11 +254,16 @@ def load_telemetry(year: int, grand_prix: str):
         return None
 
 
-def _find_offline_base(year: int, grand_prix: str):
+def _find_offline_base(year: int, grand_prix: str, session_type: str = "R"):
     """Resolve a GP name to a deterministic offline base slug (or None).
 
     Scans sorted(); numbered round files sort last and overwrite unnumbered
     duplicates, so 2026_15_azerbaijan_* is preferred over 2026_azerbaijan_*.
+
+    session_type='R' matches only race files (2026_15_azerbaijan_laps.parquet);
+    session_type='Q' matches only quali files (2026_15_azerbaijan_quali_laps.
+    parquet). Quali files also end with '_laps.parquet', so the race scan
+    must exclude the '_quali_' suffix explicitly to keep Race mode stable.
     """
     gp_clean = _ascii_fold(str(grand_prix).replace("Grand Prix", ""))
     canonical = _match_canonical(gp_clean)
@@ -273,9 +278,15 @@ def _find_offline_base(year: int, grand_prix: str):
     matched_base = None
     for f in sorted(os.listdir(SHOWCASE_DIR), key=_slug_sort_key):
         f_lower = f.lower()
-        if f_lower.startswith(f"{year}_") and f_lower.endswith("_laps.parquet"):
-            if any(term in f_lower for term in search_terms):
-                matched_base = f.replace("_laps.parquet", "")
+        if not (f_lower.startswith(f"{year}_") and f_lower.endswith("_laps.parquet")):
+            continue
+        is_quali = "_quali_" in f_lower
+        if session_type == "Q" and not is_quali:
+            continue
+        if session_type == "R" and is_quali:
+            continue
+        if any(term in f_lower for term in search_terms):
+            matched_base = f.replace("_laps.parquet", "")
     return matched_base
 
 
@@ -290,18 +301,21 @@ class SessionFacade:
     via module-level loaders, so unvisited tabs never pay for their data.
     """
 
-    def __init__(self, year: int, grand_prix: str, source: str, live_session=None):
+    def __init__(self, year: int, grand_prix: str, source: str, live_session=None,
+                 session_type: str = "R"):
         self.year = year
         self.grand_prix = grand_prix
+        self.session_type = session_type
         self.source = source  # "offline" or "live"
         self._live = live_session
         if live_session is not None:
             self.laps = live_session.laps
         else:
-            laps_df = load_laps(year, grand_prix)
+            laps_df = load_laps(year, grand_prix, session_type=session_type)
             if laps_df is None:
                 raise ValueError(
-                    f"No offline Parquet data found for {year} {grand_prix}"
+                    f"No offline Parquet data found for {year} {grand_prix} "
+                    f"(session_type={session_type})"
                 )
             from fastf1.core import Laps
             self.laps = Laps(laps_df)
@@ -311,7 +325,7 @@ class SessionFacade:
         if self._live is not None:
             return self._live.results
         if not hasattr(self, "_results"):
-            res = load_results(self.year, self.grand_prix)
+            res = load_results(self.year, self.grand_prix, session_type=self.session_type)
             self._results = res if res is not None else pd.DataFrame()
         return self._results
 
@@ -320,7 +334,7 @@ class SessionFacade:
         if self._live is not None:
             return self._live.telemetry
         if not hasattr(self, "_telemetry"):
-            tel = load_telemetry(self.year, self.grand_prix)
+            tel = load_telemetry(self.year, self.grand_prix, session_type=self.session_type)
             self._telemetry = tel if tel is not None else pd.DataFrame()
         return self._telemetry
 
@@ -329,7 +343,7 @@ class SessionFacade:
         if self._live is not None:
             return self._live.event
         if not hasattr(self, "_event"):
-            base = _find_offline_base(self.year, self.grand_prix)
+            base = _find_offline_base(self.year, self.grand_prix, session_type=self.session_type)
             round_num = 1
             if base:
                 for part in base.split("_"):
@@ -370,9 +384,14 @@ class SessionFacade:
         return self._live is None
 
 
-def load_session(year: int, grand_prix: str) -> tuple:
+def load_session(year: int, grand_prix: str, session_type: str = "R") -> tuple:
     """Load the offline SessionFacade when Parquet data exists; otherwise fall
     back to the live FastF1 session. Returns (facade, error_message).
+
+    session_type: 'R' (Race) or 'Q' (Qualifying). A GP whose Qualifying
+    hasn't been exported yet still loads when a live FastF1 qualifying
+    session is available; the returned (None, error) pair lets the app show
+    a dedicated "no quali data" message instead of breaking the GP list.
 
     Deliberately NOT cached via st.cache_data: no session object (MockSession
     or FastF1) passes through the pickling cache. Offline builds are cheap
@@ -380,23 +399,25 @@ def load_session(year: int, grand_prix: str) -> tuple:
     the result is memoized in st.session_state so sidebar widget reruns don't
     rebuild it (live loads additionally reuse FastF1's own disk cache).
     """
-    cache_key = (year, grand_prix)
+    cache_key = (year, grand_prix, session_type)
     cache = st.session_state.setdefault("_session_facade_cache", {})
     if cache_key in cache:
         return cache[cache_key]
 
     result = (None, "Unknown load failure")
-    if _find_offline_base(year, grand_prix) is not None:
+    if _find_offline_base(year, grand_prix, session_type=session_type) is not None:
         try:
-            result = (SessionFacade(year, grand_prix, source="offline"), None)
+            result = (SessionFacade(year, grand_prix, source="offline",
+                                    session_type=session_type), None)
         except Exception as e:
             result = (None, str(e))
     else:
         import fastf1
         try:
-            session = fastf1.get_session(year, grand_prix, "R")
+            session = fastf1.get_session(year, grand_prix, session_type)
             session.load(telemetry=True, laps=True, weather=False)
-            result = (SessionFacade(year, grand_prix, source="live", live_session=session), None)
+            result = (SessionFacade(year, grand_prix, source="live", live_session=session,
+                                    session_type=session_type), None)
         except Exception as e:
             result = (None, str(e))
 

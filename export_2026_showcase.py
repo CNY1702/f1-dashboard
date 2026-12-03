@@ -6,7 +6,15 @@ Strategy per race (each tier falls back to the next on failure):
      results come from real Ergast lap-times/positions, while real tire
      compounds/stints, sector times, and fastest-lap car telemetry + GPS
      coordinates come from the free OpenF1 REST API (https://api.openf1.org).
-  3. Ergast-only with synthesized telemetry curves (last resort).
+  3. Ergast-only with synthesized telemetry curves (last resort, race only).
+
+Qualifying export (--session quali) uses the same tiers but loads the
+FastF1 'Q' session and the OpenF1 'Qualifying' session. OpenF1 does not
+label Q1/Q2/Q3, so segments are recovered by clustering lap start times:
+the two largest in-session pauses are the Q1->Q2 / Q2->Q3 breaks, while
+smaller long pauses (red flags) stay inside their segment. Each driver's
+best lap per segment becomes their Q1/Q2/Q3 classification time, and only
+each driver's single fastest qualifying lap is exported as telemetry.
 
 OpenF1 endpoints used:
   /v1/sessions?year=2026&session_name=Race     -> session_key per circuit
@@ -16,14 +24,18 @@ OpenF1 endpoints used:
   /v1/car_data?...&date>=...&date<=...         -> speed/throttle/brake/n_gear
   /v1/location?...&date>=...&date<=...         -> x/y GPS coordinates
 
-OpenF1's free tier allows ~3 requests/sec; every call sleeps 0.4s.
+OpenF1's free tier allows ~3 requests/sec; every call sleeps 0.4s and
+retries 429s with linear backoff.
 
 Files per race: {year}_{round:02d}_{slug}_laps/_results/_telemetry.parquet
+Files per quali: {year}_{round:02d}_{slug}_quali_laps/_quali_results/
+                 _quali_telemetry.parquet
 matching the column layout of the existing showcase datasets. Idempotent;
 pass --force to re-export. Creates f1_cache/ and showcase_data/ as needed.
+Existing race exports are never touched by a quali export (and vice versa).
 
 Usage:
-    python export_2026_showcase.py [--force]
+    python export_2026_showcase.py [--force] [--session {race,quali}]
 """
 
 import argparse
@@ -58,6 +70,12 @@ OPENF1_CIRCUIT_BY_GP = {
 OPENF1_BASE = "https://api.openf1.org/v1"
 OPENF1_SLEEP = 0.4  # seconds between calls: ~2.5 req/sec, under the free limit
 
+# FastF1 / OpenF1 session identifiers per export mode
+SESSION_BY_MODE = {
+    "race": ("R", "Race"),
+    "quali": ("Q", "Qualifying"),
+}
+
 CACHE_DIR = "f1_cache"
 SHOWCASE_DIR = "showcase_data"
 
@@ -81,16 +99,16 @@ TELEMETRY_EXPORT_COLUMNS = [
 
 RNG = np.random.default_rng(20260901)  # fixed seed: reproducible exports
 
-_of1_sessions_cache = None
+_of1_sessions_cache = {}  # session_name -> parsed /sessions JSON
 
 
 # ---------------------------------------------------------------------------
 # Primary: FastF1 live download
 # ---------------------------------------------------------------------------
 
-def export_via_fastf1(gp_name):
+def export_via_fastf1(gp_name, session_type="R"):
     """Load a full-fidelity session, or return None if laps don't load."""
-    session = fastf1.get_session(YEAR, gp_name, "R")
+    session = fastf1.get_session(YEAR, gp_name, session_type)
     session.load(telemetry=True, laps=True, weather=False)
     try:
         if session.laps is None or session.laps.empty:
@@ -163,15 +181,14 @@ def _of1_get(path, params=None, timeout=60):
     return r.json()
 
 
-def _of1_session_key(gp_name):
-    """session_key for the race session of this GP's circuit, or None."""
-    global _of1_sessions_cache
-    if _of1_sessions_cache is None:
-        _of1_sessions_cache = _of1_get(
-            "/sessions", {"year": YEAR, "session_name": "Race"}
-        )
+def _of1_session_key(gp_name, session_name="Race"):
+    """session_key for this GP's circuit + session type, or None."""
+    cache = _of1_sessions_cache.setdefault(session_name, None)
+    if cache is None:
+        cache = _of1_get("/sessions", {"year": YEAR, "session_name": session_name})
+        _of1_sessions_cache[session_name] = cache
     circuit = OPENF1_CIRCUIT_BY_GP.get(gp_name)
-    for s in _of1_sessions_cache:
+    for s in cache:
         if s.get("circuit_short_name") == circuit and not s.get("is_cancelled", False):
             return s["session_key"]
     return None
@@ -458,6 +475,201 @@ def export_via_openf1(rnd, gp_name):
 
 
 # ---------------------------------------------------------------------------
+# Qualifying export (OpenF1 + Ergast)
+# ---------------------------------------------------------------------------
+
+def _quali_segments(of_laps):
+    """Split quali laps into Q1/Q2/Q3 segments by start-time gap clustering.
+
+    OpenF1 doesn't label segments. Sorted by start time, the two largest
+    inter-lap pauses are the Q1->Q2 and Q2->Q3 breaks; shorter pauses
+    (red flags, e.g. Qatar's ~2.2min stop in Q2) stay inside their segment.
+
+    Returns (segment_labels, break_times): labels align with of_laps (0,1,2
+    or None when fewer than 2 breaks are found, i.e. segmentation failed).
+    """
+    rows = sorted(
+        (pd.Timestamp(l["date_start"]), i) for i, l in enumerate(of_laps) if l.get("date_start")
+    )
+    if len(rows) < 10:
+        return None, []
+    epoch = [t.timestamp() for t, _ in rows]
+    gaps = [(epoch[i] - epoch[i - 1], rows[i][0]) for i in range(1, len(epoch))]
+    breaks = sorted(gaps, key=lambda g: -g[0])[:2]
+    if breaks[-1][0] < 150:  # both pauses must be real segment breaks
+        return None, []
+    break_times = sorted(b[1] for b in breaks)
+
+    labels = [None] * len(of_laps)
+    for seg_idx, t in enumerate(break_times):
+        for i, (start, row_i) in enumerate(rows):
+            if start >= t:
+                labels[row_i] = seg_idx + 1  # laps before break 1 stay label 0
+    # laps before the first break
+    for start, row_i in rows:
+        if start < break_times[0]:
+            labels[row_i] = 0
+    return labels, break_times
+
+
+def export_quali_via_openf1(rnd, gp_name):
+    """Qualifying export from OpenF1 (laps, stints, telemetry, segments) +
+    Ergast (final classification order). Returns None when OpenF1 can't
+    resolve the session, letting the caller fall back to FastF1/live.
+
+    Files produced: one lap row per quali lap; Q1/Q2/Q3 columns on the
+    results frame hold each driver's best time within that segment.
+    """
+    session_key = _of1_session_key(gp_name, "Qualifying")
+    if session_key is None:
+        print(f"         OpenF1: no qualifying session found for {gp_name}")
+        return None
+    print(f"         OpenF1 qualifying session_key={session_key}")
+
+    of_laps = _of1_get("/laps", {"session_key": session_key})
+    valid_laps = [l for l in of_laps if l.get("date_start")]
+    if len(valid_laps) < 10:
+        print("         OpenF1: too few laps to build a qualifying session")
+        return None
+
+    labels, break_times = _quali_segments(valid_laps)
+    if labels is None:
+        print("         OpenF1: could not detect Q1/Q2/Q3 segment breaks")
+        return None
+    print(f"         segments detected at {break_times}")
+
+    of_drivers = _of1_get("/drivers", {"session_key": session_key})
+    of_stints = _of1_get("/stints", {"session_key": session_key})
+    number_to_acronym = {d["driver_number"]: d["name_acronym"] for d in of_drivers}
+    number_to_team = {d["driver_number"]: d.get("team_name") for d in of_drivers}
+
+    stint_lookup = {}
+    for s in of_stints:
+        for lap in range(int(s["lap_start"]), int(s["lap_end"]) + 1):
+            stint_lookup[(int(s["driver_number"]), lap)] = {
+                "stint": int(s["stint_number"]),
+                "compound": s.get("compound"),
+                "tyre_life": int(lap - s["lap_start"] + (s.get("tyre_age_at_start") or 0) + 1),
+            }
+
+    # --- Laps frame: one row per quali lap, real sector times/speeds ---
+    session_origin = break_times[0]  # first segment break ~= session start
+    rows = []
+    for l, seg in zip(valid_laps, labels):
+        num_i = int(l["driver_number"])
+        st = stint_lookup.get((num_i, int(l["lap_number"])))
+        lap_time = (
+            pd.Timedelta(seconds=l["lap_duration"])
+            if l.get("lap_duration") else pd.NaT
+        )
+        t_start = pd.Timestamp(l["date_start"])
+        rows.append({
+            "Time": pd.to_timedelta((t_start - session_origin).total_seconds(), unit="s"),
+            "Driver": number_to_acronym.get(num_i),
+            "DriverNumber": str(num_i),
+            "LapTime": lap_time,
+            "LapNumber": float(l["lap_number"]),
+            "Stint": float(st["stint"]) if st else 1.0,
+            "PitOutTime": pd.NaT,
+            "PitInTime": pd.NaT,
+            "Sector1Time": pd.Timedelta(seconds=l["duration_sector_1"]) if l.get("duration_sector_1") else pd.NaT,
+            "Sector2Time": pd.Timedelta(seconds=l["duration_sector_2"]) if l.get("duration_sector_2") else pd.NaT,
+            "Sector3Time": pd.Timedelta(seconds=l["duration_sector_3"]) if l.get("duration_sector_3") else pd.NaT,
+            "SpeedI1": float(l["i1_speed"]) if l.get("i1_speed") else np.nan,
+            "SpeedI2": float(l["i2_speed"]) if l.get("i2_speed") else np.nan,
+            "SpeedST": float(l["st_speed"]) if l.get("st_speed") else np.nan,
+            "IsPersonalBest": False,
+            "Compound": (st["compound"] if st and st["compound"] else "UNKNOWN"),
+            "TyreLife": float(st["tyre_life"]) if st else 1.0,
+            "Team": number_to_team.get(num_i),
+            "TrackStatus": "1",
+            "Position": np.nan,  # quali running order is not per-lap timing
+            "QualiSegment": int(seg) if seg is not None else 0,
+        })
+
+    laps_df = pd.DataFrame(rows)
+    laps_df = laps_df[laps_df["Driver"].notna()]
+    fastest_idx = laps_df.groupby("Driver")["LapTime"].idxmin()
+    laps_df["IsPersonalBest"] = False
+    laps_df.loc[fastest_idx, "IsPersonalBest"] = True
+    laps_df = laps_df[[c for c in LAPS_EXPORT_COLUMNS if c in laps_df.columns] + ["QualiSegment"]]
+
+    # --- Results: Ergast classification + per-segment best times ---
+    erg = _ergast()
+    res = erg.get_qualifying_results(season=YEAR, round=rnd, limit=30).content[0]
+    res_keyed = res.set_index("driverCode" if "driverCode" in res.columns else "driverId")
+
+    seg_best = {}  # (acronym, segment) -> Timedelta
+    for _, r in laps_df[laps_df["LapTime"].notna()].iterrows():
+        key = (r["Driver"], int(r["QualiSegment"]))
+        if key not in seg_best or r["LapTime"] < seg_best[key]:
+            seg_best[key] = r["LapTime"]
+
+    team_color_by_number = {d["driver_number"]: d.get("team_colour") for d in of_drivers}
+    full_name_by_number = {d["driver_number"]: d.get("full_name") for d in of_drivers}
+    results_rows = []
+    for code, row in res_keyed.iterrows():
+        num_str = str(row.get("driverNumber", "")).strip()
+        num_i = int(num_str) if num_str.isdigit() else None
+        results_rows.append({
+            "DriverNumber": num_str,
+            "Abbreviation": code,
+            "FullName": full_name_by_number.get(num_i, code),
+            "TeamName": number_to_team.get(num_i, row.get("constructorName", "N/A")),
+            "TeamColor": f"#{team_color_by_number.get(num_i)}" if team_color_by_number.get(num_i) else None,
+            "Position": float(row["position"]),
+            "ClassifiedPosition": str(row.get("positionText", row["position"])),
+            "GridPosition": float(row["position"]),
+            "Q1": seg_best.get((code, 0), pd.NaT),
+            "Q2": seg_best.get((code, 1), pd.NaT),
+            "Q3": seg_best.get((code, 2), pd.NaT),
+            "Status": "Qualified",
+            "Points": 0.0,
+        })
+    results_df = pd.DataFrame(results_rows)
+    # Fill final classification for drivers Ergast missed (e.g. no quali time)
+    known = set(results_df["Abbreviation"])
+    extra = [
+        {"DriverNumber": str(n), "Abbreviation": a, "FullName": full_name_by_number.get(n, a),
+         "TeamName": number_to_team.get(n, "N/A"), "Position": 99.0, "ClassifiedPosition": "DNQ",
+         "GridPosition": 99.0, "Q1": seg_best.get((a, 0), pd.NaT), "Q2": seg_best.get((a, 1), pd.NaT),
+         "Q3": seg_best.get((a, 2), pd.NaT), "Status": "Not Classified", "Points": 0.0}
+        for n, a in number_to_acronym.items() if a not in known
+    ]
+    if extra:
+        results_df = pd.concat([results_df, pd.DataFrame(extra)], ignore_index=True)
+    results_df = results_df.sort_values("Position").reset_index(drop=True)
+    results_df = results_df[[c for c in RESULTS_EXPORT_COLUMNS if c in results_df.columns]]
+
+    # --- Telemetry: each driver's single fastest qualifying lap ---
+    tel_frames = []
+    for num_i, acronym in sorted(number_to_acronym.items()):
+        drv_laps = [l for l in valid_laps if l["driver_number"] == num_i and l.get("lap_duration")]
+        if not drv_laps:
+            continue
+        fastest = min(drv_laps, key=lambda l: l["lap_duration"])
+        t0 = pd.Timestamp(fastest["date_start"])
+        t1 = t0 + pd.Timedelta(seconds=fastest["lap_duration"])
+        try:
+            merged = _of1_fetch_telemetry(
+                session_key, num_i,
+                t0.isoformat().replace("+00:00", "Z"),
+                t1.isoformat().replace("+00:00", "Z"),
+            )
+        except Exception as e:
+            print(f"         telemetry fetch failed for {acronym}: {str(e)[:80]}")
+            continue
+        tel = _of1_build_telemetry_rows(merged, acronym, fastest["lap_number"])
+        if tel is not None:
+            tel_frames.append(tel)
+        else:
+            print(f"         no usable telemetry for {acronym}; skipped")
+    tel_df = pd.concat(tel_frames, ignore_index=True) if tel_frames else pd.DataFrame()
+
+    return laps_df, results_df, tel_df
+
+
+# ---------------------------------------------------------------------------
 # Tier 3 (last resort): Ergast-only construction with synthesized telemetry
 # ---------------------------------------------------------------------------
 
@@ -641,17 +853,25 @@ def _synth_telemetry(fastest_lap, driver_code):
 # Driver loop
 # ---------------------------------------------------------------------------
 
-def export_race(round_number, gp_name, slug, force=False):
-    base = f"{YEAR}_{round_number:02d}_{slug}"
+def export_race(round_number, gp_name, slug, force=False, session_mode="race"):
+    """Export one GP's session (race or qualifying) into showcase_data/.
+
+    Race exports keep the historical {year}_{round}_{slug}_* filenames;
+    qualifying exports append _quali. The two modes never overwrite each
+    other, so re-running a quali export can't touch existing race files.
+    """
+    suffix = "" if session_mode == "race" else "_quali"
+    base = f"{YEAR}_{round_number:02d}_{slug}{suffix}"
     laps_path = os.path.join(SHOWCASE_DIR, f"{base}_laps.parquet")
     if os.path.exists(laps_path) and not force:
         print(f"[skip] {base} already exported")
         return True
 
-    print(f"[export] {YEAR} Round {round_number}: {gp_name} -> {base}_*.parquet")
+    ff_type = SESSION_BY_MODE[session_mode][0]
+    print(f"[export] {YEAR} Round {round_number} ({session_mode}): {gp_name} -> {base}_*.parquet")
     data = None
     try:
-        data = export_via_fastf1(gp_name)
+        data = export_via_fastf1(gp_name, ff_type)
         if data is not None:
             print("         source: FastF1 live (full fidelity)")
     except Exception as e:
@@ -659,7 +879,10 @@ def export_race(round_number, gp_name, slug, force=False):
 
     if data is None or data[0] is None or data[0].empty:
         try:
-            data = export_via_openf1(round_number, gp_name)
+            if session_mode == "quali":
+                data = export_quali_via_openf1(round_number, gp_name)
+            else:
+                data = export_via_openf1(round_number, gp_name)
             if data is not None:
                 print("         source: OpenF1 + Ergast (real telemetry, GPS, stints)")
         except requests.RequestException as e:
@@ -668,6 +891,11 @@ def export_race(round_number, gp_name, slug, force=False):
             print(f"         OpenF1 failed: {type(e).__name__}: {str(e)[:120]}")
 
     if data is None or data[0] is None or data[0].empty:
+        if session_mode == "quali":
+            # No synthesized-telemetry last resort for quali: without real
+            # Q-segment lap data the classification would be meaningless.
+            print(f"[error] no qualifying data at all for {gp_name}; skipping")
+            return False
         print("         falling back to Ergast-only construction (synthesized telemetry)")
         data = export_via_ergast(round_number, gp_name)
 
@@ -694,6 +922,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--force", action="store_true",
                         help="re-export even if the dataset already exists")
+    parser.add_argument("--session", choices=["race", "quali"], default="race",
+                        dest="session_mode",
+                        help="export Race sessions (default) or Qualifying sessions")
     args = parser.parse_args()
 
     os.makedirs(CACHE_DIR, exist_ok=True)
@@ -702,7 +933,8 @@ def main():
 
     failures = []
     for round_number, gp_name, slug in RACES:
-        if not export_race(round_number, gp_name, slug, force=args.force):
+        if not export_race(round_number, gp_name, slug, force=args.force,
+                           session_mode=args.session_mode):
             failures.append(gp_name)
 
     if failures:

@@ -7,6 +7,7 @@ import plotly.subplots as sp
 import streamlit as st
 
 from .data_loader import COMPOUND_COLORS
+from .telemetry_math import fmt_lap_time
 
 # --- THEME PALETTE ---
 F1_CRIMSON = "#E10600"
@@ -245,10 +246,48 @@ def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
     )
 
 
+def render_quali_hero(grand_prix, year, pole_abbrev, pole_name, pole_team,
+                      pole_team_color, pole_lap_str, q3_cutoff_str):
+    """Broadcast-style qualifying banner: pole sitter chip, pole lap, cutoff."""
+    color = pole_team_color or "#666666"
+    pole_html = ""
+    if pole_abbrev:
+        pole_html = (
+            f'<span class="winner-chip">'
+            f'<span class="badge" style="background:{color}"></span>'
+            f'👑 Pole Sitter <b>{pole_abbrev}</b>'
+            + (f' <span style="color:{TEXT_MUTED}">· {pole_team}</span>' if pole_team else "")
+            + '</span>'
+        )
+    pole_lap_html = ""
+    if pole_lap_str:
+        pole_lap_html = (
+            f'<span class="fact">⏱️ Pole Lap <b>{pole_abbrev} {pole_lap_str}</b></span>'
+        )
+    cutoff_html = ""
+    if q3_cutoff_str:
+        cutoff_html = (
+            f'<span class="fact">✂️ Q3 Cutoff <b>{q3_cutoff_str}</b></span>'
+        )
+    st.markdown(
+        f"""
+        <div class="race-hero quali-hero">
+            <div class="hero-season">Formula 1 · {year} Season · Qualifying</div>
+            <div class="hero-title">{grand_prix}</div>
+            <div class="hero-facts">
+                {pole_html}
+                {pole_lap_html}
+                {cutoff_html}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Insight callouts
 # ---------------------------------------------------------------------------
-
 def render_insight(label, body_html, accent="cyan"):
     """One insight card. `body_html` may contain <b> and team-badge spans."""
     cls = "insight-card crimson" if accent == "crimson" else "insight-card"
@@ -265,6 +304,15 @@ def team_badge_span(team_name):
 
     color = get_team_color(team_name)
     return f'<span class="team-badge" style="background:{color}"></span>'
+
+
+def _fmt_q_gap(seconds):
+    """Format a qualifying gap: sub-100ms in ms, else seconds with sign."""
+    if seconds is None or pd.isna(seconds):
+        return "N/A"
+    if abs(seconds) < 0.1:
+        return f"+{seconds * 1000:.0f}ms"
+    return f"+{seconds:.3f}s"
 
 
 def compute_insights(session, drivers):
@@ -391,6 +439,95 @@ def render_insight_row(top_speed, top_gainer, best_compound):
             f'<span class="team-badge" style="background:{best_compound["color"]}"></span>'
             f'<b>{best_compound["compound"].title()}</b> held pace best '
             f'(<b>{best_compound["slope"]:+.3f}s/lap</b> average wear slope across the grid)',
+            "cyan",
+        ))
+
+    if not cards:
+        return
+    cols = st.columns(len(cards))
+    for col, (label, body, accent) in zip(cols, cards):
+        with col:
+            render_insight(label, body, accent=accent)
+
+
+# ---------------------------------------------------------------------------
+# Qualifying insights
+# ---------------------------------------------------------------------------
+
+def compute_quali_insights(session):
+    """Derive the three qualifying takeaway cards from a Q session.
+
+    Returns (pole_lap, p2_margin, top_speed) dicts; each None-safe.
+      - pole_lap: fastest overall qualifying lap (pole, unless shootout order
+        differs from time order)
+      - p2_margin: closest gap to pole among the other qualifiers
+      - top_speed: fastest speed-trap reading (SpeedST, else telemetry max)
+    """
+    laps = session.laps
+    pole_lap = None
+    p2_margin = None
+    top_speed = None
+
+    if laps is not None and not laps.empty and "LapTime" in laps.columns:
+        valid = laps.dropna(subset=["LapTime"])
+        if not valid.empty:
+            pole_row = valid.loc[valid["LapTime"].idxmin()]
+            pole_sec = pole_row["LapTime"].total_seconds()
+            rest = valid[valid["Driver"] != pole_row["Driver"]]
+            if not rest.empty:
+                p2_row = rest.loc[rest["LapTime"].idxmin()]
+                p2_margin = {
+                    "driver": p2_row["Driver"],
+                    "gap": p2_row["LapTime"].total_seconds() - pole_sec,
+                }
+            pole_lap = {
+                "driver": pole_row["Driver"],
+                "seconds": pole_sec,
+            }
+
+    # Top speed trap: SpeedST column if present, else telemetry max
+    if laps is not None and not laps.empty and "SpeedST" in laps.columns and laps["SpeedST"].notna().any():
+        idx = laps["SpeedST"].idxmax()
+        row = laps.loc[idx]
+        top_speed = {"driver": row["Driver"], "speed": float(row["SpeedST"])}
+    else:
+        best = None
+        for drv in sorted(pd.unique(laps["Driver"]) if laps is not None and not laps.empty else []):
+            try:
+                tel = session.get_driver_telemetry(drv)
+            except Exception:
+                tel = None
+            if tel is None or tel.empty or "Speed" not in tel.columns:
+                continue
+            m = tel["Speed"].max()
+            if best is None or m > best[0]:
+                best = (m, drv)
+        if best:
+            top_speed = {"driver": best[1], "speed": float(best[0])}
+
+    return pole_lap, p2_margin, top_speed
+
+
+def render_quali_insight_row(pole_lap, p2_margin, top_speed):
+    """Render the three qualifying takeaway cards in a horizontal 3-column row
+    (compact on desktop; graceful when some insights are unavailable)."""
+    cards = []
+    if pole_lap:
+        cards.append((
+            "⏱️ Pole Lap",
+            f'<b>{pole_lap["driver"]}</b> · <b>{fmt_lap_time(pole_lap["seconds"])}</b>',
+            "cyan",
+        ))
+    if p2_margin:
+        cards.append((
+            "🎯 Closest Gap to Pole",
+            f'<b>{p2_margin["driver"]}</b> missed pole by <b>{_fmt_q_gap(p2_margin["gap"])}</b>',
+            "crimson",
+        ))
+    if top_speed:
+        cards.append((
+            "⚡ Quali Top Speed Trap",
+            f'<b>{top_speed["driver"]}</b> hit <b>{top_speed["speed"]:.0f} km/h</b>',
             "cyan",
         ))
 
