@@ -222,8 +222,69 @@ def load_laps(year: int, grand_prix: str, session_type: str = "R"):
     if base is None:
         return None
     try:
-        return _read_parquet(os.path.join(SHOWCASE_DIR, f"{base}_laps.parquet"), LAPS_COLUMNS)
-    except Exception:
+        df = _read_parquet(os.path.join(SHOWCASE_DIR, f"{base}_laps.parquet"), LAPS_COLUMNS)
+        timedelta_cols = {
+            "LapTime", "Sector1Time", "Sector2Time", "Sector3Time",
+            "Time", "PitOutTime", "PitInTime",
+        }
+        for col in timedelta_cols:
+            if col in df.columns and not pd.api.types.is_timedelta64_dtype(df[col]):
+                df[col] = pd.to_timedelta(pd.to_numeric(df[col], errors="coerce"), unit="s")
+
+        if {"Driver", "LapNumber"}.issubset(df.columns):
+            df = df.sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
+
+            # Synthesize Stint number if missing (OpenF1 exports omit Stint)
+            if "Stint" not in df.columns:
+                comp = df["Compound"].fillna("UNKNOWN") if "Compound" in df.columns else pd.Series("UNKNOWN", index=df.index)
+                prev_comp = comp.groupby(df["Driver"]).shift(1).fillna(comp)
+                tyre_reset = (
+                    pd.to_numeric(df["TyreLife"], errors="coerce").groupby(df["Driver"]).diff().fillna(1) <= 0
+                    if "TyreLife" in df.columns
+                    else pd.Series(False, index=df.index)
+                )
+                stint_change = (comp != prev_comp) | tyre_reset
+                df["Stint"] = stint_change.groupby(df["Driver"]).cumsum() + 1
+
+            # 1. Cumulative session Time per driver (needed to rank lap-by-lap Position)
+            if "Time" not in df.columns and "LapTime" in df.columns:
+                df["Time"] = df.groupby("Driver")["LapTime"].cumsum()
+
+            # 2. Lap-by-lap Position (ranked by cumulative elapsed Time on each LapNumber)
+            if "Position" not in df.columns:
+                if "Time" in df.columns and df["Time"].notna().any():
+                    df["Position"] = df.groupby("LapNumber")["Time"].rank(method="min", ascending=True)
+                else:
+                    df["Position"] = pd.NA
+
+            # 3. IsPersonalBest flag (used by Fastest Lap Hero pill & Ideal Lap tab)
+            if "IsPersonalBest" not in df.columns and "LapTime" in df.columns:
+                valid_lt = df["LapTime"].where(df["LapTime"].notna())
+                cum_best = valid_lt.groupby(df["Driver"]).cummin()
+                df["IsPersonalBest"] = (valid_lt == cum_best) & valid_lt.notna()
+
+        # Guarantee every expected FastF1 LAPS_COLUMNS column exists with proper dtype
+        for col in LAPS_COLUMNS:
+            if col not in df.columns:
+                if col in timedelta_cols:
+                    df[col] = pd.Series(pd.NaT, index=df.index, dtype="timedelta64[ns]")
+                elif col == "TrackStatus":
+                    df[col] = "1"
+                elif col == "IsPersonalBest":
+                    df[col] = False
+                else:
+                    df[col] = pd.NA
+
+        # Infer PitInTime / PitOutTime from Stint transitions if all NaT (for clean-lap filters)
+        if df["PitInTime"].isna().all() and df["PitOutTime"].isna().all() and "Stint" in df.columns:
+            stint_changed = df.groupby("Driver")["Stint"].diff().fillna(0) > 0
+            df.loc[stint_changed, "PitOutTime"] = df.loc[stint_changed, "Time"]
+            pit_in_mask = stint_changed.shift(-1, fill_value=False) & (df["Driver"] == df["Driver"].shift(-1))
+            df.loc[pit_in_mask, "PitInTime"] = df.loc[pit_in_mask, "Time"]
+
+        return df
+    except Exception as e:
+        st.error(f"Parquet load error in load_laps: {e}")
         return None
 
 
@@ -234,7 +295,11 @@ def load_results(year: int, grand_prix: str, session_type: str = "R"):
     if base is None:
         return None
     try:
-        return _read_parquet(os.path.join(SHOWCASE_DIR, f"{base}_results.parquet"), RESULTS_COLUMNS)
+        df = _read_parquet(os.path.join(SHOWCASE_DIR, f"{base}_results.parquet"), RESULTS_COLUMNS)
+        for col in ("Q1", "Q2", "Q3"):
+            if col in df.columns and not pd.api.types.is_timedelta64_dtype(df[col]):
+                df[col] = pd.to_timedelta(pd.to_numeric(df[col], errors="coerce"), unit="s")
+        return df
     except Exception:
         return None
 

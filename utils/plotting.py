@@ -386,7 +386,10 @@ def compute_insights(session, drivers):
             c = str(compound).upper()
             if c not in COMPOUND_COLORS:  # skip UNKNOWN etc.
                 continue
-            sec = grp["LapTime"].dt.total_seconds()
+            if pd.api.types.is_timedelta64_dtype(grp["LapTime"]):
+                sec = grp["LapTime"].dt.total_seconds()
+            else:
+                sec = pd.to_numeric(grp["LapTime"], errors="coerce")
             x = grp["TyreLife"].astype(float)
             if len(grp) < 8 or x.nunique() < 3:
                 continue
