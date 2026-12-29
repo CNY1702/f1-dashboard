@@ -203,11 +203,19 @@ def main():
         print(f"No completed Race/Qualifying sessions found for {YEAR}.")
         return
 
-    meeting_keys = list(dict.fromkeys(completed["meeting_key"].tolist()))
-    round_map = {mk: idx + 1 for idx, mk in enumerate(meeting_keys)}
+    current_round = 0
+    seen_meetings = {}
 
     for _, row in completed.iterrows():
-        round_num = round_map[row["meeting_key"]]
+        mk = row["meeting_key"]
+        if mk not in seen_meetings:
+            check_laps = fetch_openf1("laps", {"session_key": int(row["session_key"])})
+            if check_laps.empty:
+                continue
+            current_round += 1
+            seen_meetings[mk] = current_round
+
+        round_num = seen_meetings[mk]
         slug = slugify(row.get("country_name", row.get("location", f"round_{round_num}")))
         s_type = "R" if row["session_name"] == "Race" else "Q"
         try:
