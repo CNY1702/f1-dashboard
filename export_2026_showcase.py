@@ -214,38 +214,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-: start_iso, "date<": end_iso})
-        if car.empty:
-            continue
-        car["dt_parsed"] = pd.to_datetime(car["date"], format="ISO8601")
-        car = car.sort_values("dt_parsed").reset_index(drop=True)
-        dt = car["dt_parsed"].diff().dt.total_seconds().fillna(0)
-        car["Distance"] = (car["speed"] / 3.6 * dt).cumsum()
-        car["Driver"] = abbr
-        car["LapNumber"] = int(fastest["lap_number"])
-        car = car.rename(columns={"speed": "Speed", "throttle": "Throttle", "brake": "Brake", "n_gear": "nGear", "rpm": "RPM", "drs": "DRS"})
-        if not loc.empty and len(loc) > 1:
-            loc["dt_parsed"] = pd.to_datetime(loc["date"], format="ISO8601")
-            loc = loc.sort_values("dt_parsed").reset_index(drop=True)
-            car["X"] = np.interp(np.linspace(0, 1, len(car)), np.linspace(0, 1, len(loc)), loc["x"])
-            car["Y"] = np.interp(np.linspace(0, 1, len(car)), np.linspace(0, 1, len(loc)), loc["y"])
-        keep_cols = [c for c in ["Driver", "LapNumber", "Distance", "Speed", "Throttle", "Brake", "nGear", "RPM", "DRS", "X", "Y"] if c in car.columns]
-        telem_frames.append(car[keep_cols])
-        time.sleep(0.35)  # Respect OpenF1 rate limit
-
-    telem_out = pd.concat(telem_frames, ignore_index=True) if telem_frames else pd.DataFrame()
-
-    results_out.to_parquet(f"showcase_data/{prefix}_results.parquet", index=False)
-    laps_out.to_parquet(f"showcase_data/{prefix}_laps.parquet", index=False)
-    if not telem_out.empty:
-        telem_out.to_parquet(f"showcase_data/{prefix}_telemetry.parquet", index=False)
-
-    print(f"  [OpenF1] Saved {prefix}_results.parquet ({len(results_out)} rows)")
-    print(f"  [OpenF1] Saved {prefix}_laps.parquet ({len(laps_out)} rows)")
-    print(f"  [OpenF1] Saved {prefix}_telemetry.parquet ({len(telem_out)} rows)")
-
-
-if __name__ == "__main__":
-    for s_type in ("R", "Q"):
-        export_via_openf1(s_type)
-    print("\nDone! 2026 Abu Dhabi Grand Prix Race and Qualifying Parquet files are ready in showcase_data/.")
