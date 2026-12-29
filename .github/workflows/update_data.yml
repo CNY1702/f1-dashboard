@@ -8,6 +8,8 @@ on:
 jobs:
   update-race-data:
     runs-on: ubuntu-latest
+    permissions:
+        contents: write
 
     steps:
       - name: Check out repository
