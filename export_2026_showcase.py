@@ -17,7 +17,7 @@ def slugify(text: str) -> str:
 
 
 def fetch_openf1(endpoint: str, params: dict, max_retries: int = 5) -> pd.DataFrame:
-    """Fetch JSON from OpenF1 with exponential backoff for 429 rate limits."""
+    """Fetch JSON from OpenF1 with exponential backoff for 429 rate limits and safe 404 handling."""
     url = f"{OPENF1_BASE}/{endpoint}"
     for attempt in range(max_retries):
         resp = requests.get(url, params=params, timeout=30)
@@ -29,6 +29,9 @@ def fetch_openf1(endpoint: str, params: dict, max_retries: int = 5) -> pd.DataFr
             print(f"  [OpenF1 429] Rate limited on {endpoint}, waiting {wait}s...")
             time.sleep(wait)
             continue
+        if resp.status_code == 404:
+            print(f"  [OpenF1 404] No data available for {endpoint} ({params}), skipping.")
+            return pd.DataFrame()
         resp.raise_for_status()
     return pd.DataFrame()
 
@@ -207,7 +210,10 @@ def main():
         round_num = round_map[row["meeting_key"]]
         slug = slugify(row.get("country_name", row.get("location", f"round_{round_num}")))
         s_type = "R" if row["session_name"] == "Race" else "Q"
-        export_session(int(row["session_key"]), round_num, slug, s_type)
+        try:
+            export_session(int(row["session_key"]), round_num, slug, s_type)
+        except Exception as exc:
+            print(f"  [Error] Skipping {round_num:02d}_{slug} ({s_type}): {exc}")
 
     print("\nDone! All completed 2026 Race and Qualifying Parquet files are synced in showcase_data/.")
 
