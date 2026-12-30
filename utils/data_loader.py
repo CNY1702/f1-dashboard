@@ -26,14 +26,23 @@ TELEMETRY_COLUMNS = [
 ]
 
 GP_ALIASES = {
+    # Specific cities / circuits FIRST (prevents country-level collisions)
+    "barcelona": ["catalunya", "barcelona"],
+    "miami": ["miami", "miami_gardens"],
+    "las_vegas": ["vegas", "las_vegas"],
+    "imola": ["imola", "emilia_romagna"],
+
+    # Standard / country-level keys
     "hungarian": ["hungary", "hungaroring", "hungarian"],
     "italian": ["monza", "italy", "italian"],
-    "spanish": ["spain", "madrid", "catalunya", "barcelona", "spanish"],
+    "spanish": ["spain", "madrid", "madring", "spanish"],
     "dutch": ["dutch", "zandvoort", "netherlands"],
     "azerbaijan": ["baku", "azerbaijan"],
     "bahrain": ["bahrain", "sakhir", "malaysia", "sepang"],
+    "saudi_arabian": ["jeddah", "saudi", "saudi_arabia", "saudi_arabian"],
+    "chinese": ["shanghai", "china", "chinese"],
     "british": ["silverstone", "british", "britain"],
-    "belgian": ["spa", "belgian", "belgium"],
+    "belgian": ["spa", "spa_francorchamps", "belgian", "belgium"],
     "singapore": ["singapore", "marina", "marina_bay"],
     "japanese": ["suzuka", "japan", "japanese"],
     "australian": ["albert_park", "melbourne", "australia", "australian"],
@@ -43,9 +52,10 @@ GP_ALIASES = {
     "united_states": ["cota", "austin", "usa", "united_states"],
     "mexico_city": ["mexico", "hermanos_rodriguez", "mexico_city"],
     "sao_paulo": ["interlagos", "brazil", "sao_paulo"],
-    "las_vegas": ["vegas", "las_vegas"],
     "qatar": ["losail", "lusail", "qatar"],
     "abu_dhabi": ["yas_marina", "abu_dhabi", "united_arab_emirates"],
+    "portuguese": ["portimao", "algarve", "portugal", "portuguese"],
+    "turkish": ["istanbul", "istanbul_park", "turkey", "turkiye", "turkish"],
 }
 
 OFFICIAL_CONSTRUCTOR_COLORS = {
@@ -119,8 +129,17 @@ def _match_canonical(key: str):
     key = _ascii_fold(key)
     if not key:
         return None
+    tokens = set(key.split("_"))
+    # 1. Exact key or token match (prevents 'spa' matching 'spain', etc.)
     for canonical, aliases in GP_ALIASES.items():
-        if key in aliases or canonical == key or any(_ascii_fold(a) in key for a in aliases):
+        if key == canonical or key in aliases:
+            return canonical
+        alias_tokens = {_ascii_fold(a) for a in aliases}
+        if any(a in key.split("_") for a in alias_tokens) or canonical in tokens:
+            return canonical
+    # 2. Fallback substring match for multi-word aliases like 'las_vegas'
+    for canonical, aliases in GP_ALIASES.items():
+        if any(len(a) > 4 and _ascii_fold(a) in key for a in aliases):
             return canonical
     return None
 
