@@ -64,6 +64,11 @@ ROUND_NAME_OVERRIDES = {
     (2026, 9): "Barcelona-Catalunya Grand Prix",
     (2026, 20): "United States Grand Prix",
     (2026, 23): "Las Vegas Grand Prix",
+
+    # 2027
+    (2027, 6): "Miami Grand Prix",
+    (2027, 19): "United States Grand Prix",
+    (2027, 22): "Las Vegas Grand Prix",
 }
 
 OFFICIAL_CONSTRUCTOR_COLORS = {
