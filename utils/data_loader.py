@@ -491,3 +491,16 @@ def load_session(year: int, grand_prix: str, session_type: str = "R") -> tuple:
 
     cache[cache_key] = result
     return result
+
+def get_driver_color(driver_abbr: str, session=None) -> str:
+    """Return the constructor hex color for a driver abbreviation."""
+    if session is not None and hasattr(session, "results"):
+        res = session.results
+        if res is not None and not res.empty and "Abbreviation" in res.columns:
+            match = res[res["Abbreviation"] == str(driver_abbr)]
+            if not match.empty and "TeamName" in match.columns:
+                team = str(match["TeamName"].iloc[0])
+                for key, color in OFFICIAL_CONSTRUCTOR_COLORS.items():
+                    if key.lower() in team.lower():
+                        return color
+    return "#FFFFFF"
