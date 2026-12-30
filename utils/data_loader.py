@@ -58,6 +58,14 @@ GP_ALIASES = {
     "turkish": ["istanbul", "istanbul_park", "turkey", "turkiye", "turkish"],
 }
 
+# Disambiguates country-named Parquet files when a country hosts multiple rounds.
+ROUND_NAME_OVERRIDES = {
+    (2026, 6): "Miami Grand Prix",
+    (2026, 9): "Barcelona-Catalunya Grand Prix",
+    (2026, 20): "United States Grand Prix",
+    (2026, 23): "Las Vegas Grand Prix",
+}
+
 OFFICIAL_CONSTRUCTOR_COLORS = {
     "Ferrari": "#E8002D",
     "Red Bull Racing": "#3671C6",
@@ -87,11 +95,15 @@ COMPOUND_COLORS = {
 # Shared GP alias matching
 # ---------------------------------------------------------------------------
 
-def gp_display_name(slug_clean: str) -> str:
-    """Map a cleaned filename slug (e.g. 'hungary') to an official GP name."""
+def gp_display_name(slug_clean: str, year: int = None, round_num: int = None) -> str:
+    """Map a cleaned filename slug (and optional year/round) to an official GP name."""
+    if (year, round_num) in ROUND_NAME_OVERRIDES:
+        return ROUND_NAME_OVERRIDES[(year, round_num)]
     canonical = _match_canonical(slug_clean)
     if canonical is None:
         return f"{slug_clean.replace('_', ' ').title()} Grand Prix"
+    if canonical == "barcelona":
+        return "Barcelona-Catalunya Grand Prix"
     if canonical == "hungarian":
         return "Hungarian Grand Prix"
     if canonical == "italian":
@@ -104,7 +116,7 @@ def gp_display_name(slug_clean: str) -> str:
         return "Azerbaijan Grand Prix"
     if canonical == "bahrain":
         # The 2026 Bahrain Grand Prix was hosted at Sepang, Malaysia
-        return "Bahrain Grand Prix (Malaysia)"
+        return "Bahrain Grand Prix (Malaysia)" if year == 2026 else "Bahrain Grand Prix"
     if canonical == "sao_paulo":
         return "São Paulo Grand Prix"
     return f"{canonical.replace('_', ' ').title()} Grand Prix"
@@ -135,7 +147,7 @@ def _match_canonical(key: str):
         if key == canonical or key in aliases:
             return canonical
         alias_tokens = {_ascii_fold(a) for a in aliases}
-        if any(a in key.split("_") for a in alias_tokens) or canonical in tokens:
+        if any(a in tokens for a in alias_tokens) or canonical in tokens:
             return canonical
     # 2. Fallback substring match for multi-word aliases like 'las_vegas'
     for canonical, aliases in GP_ALIASES.items():
@@ -144,7 +156,7 @@ def _match_canonical(key: str):
     return None
 
 
-def _slug_from_laps_filename(filename: str, year: int) -> str:
+def _slug_from_laps_filename(filename: str, year: int):
     """'2026_15_azerbaijan_laps.parquet' -> ('azerbaijan', 15)."""
     slug_part = filename.replace(f"{year}_", "", 1).replace("_laps.parquet", "")
     parts = slug_part.split("_")
@@ -165,12 +177,11 @@ def _slug_sort_key(filename: str):
 def get_available_gps(selected_year: int):
     """Offline-first GP discovery over showcase_data/, with live schedule fallback.
 
-    Scans every {year}_*_laps.parquet file and includes each unique Grand Prix
-    in the dropdown (no schedule or round cutoff filtering). The list is
-    sorted chronologically by round number when present in the filename
-    (2026_11_... through 2026_24_...); unnumbered/custom showcase datasets
-    (e.g. 2026_malaysia_laps.parquet) sort cleanly after the numbered rounds.
-    Numbered files also win over unnumbered duplicates of the same race.
+    Scans every {year}_*_laps.parquet file (excluding _quali_ files, which are
+    selected via the Session Type radio button) and includes each unique Grand
+    Prix in the dropdown. Sorted chronologically by round number when present
+    in the filename; unnumbered/custom showcase datasets sort after numbered
+    rounds. Numbered files also win over unnumbered duplicates of the same race.
     """
     entries = []  # (round_number, display_name)
     seen_rounds = {}
@@ -181,7 +192,7 @@ def get_available_gps(selected_year: int):
             if "_quali_" in f.lower():
                 continue
             slug_clean, round_num = _slug_from_laps_filename(f, selected_year)
-            name = gp_display_name(slug_clean)
+            name = gp_display_name(slug_clean, selected_year, round_num)
             # Numbered datasets take precedence over unnumbered duplicates of
             # the same GP (2026_16_bahrain over 2026_bahrain).
             if name in seen_rounds:
@@ -351,6 +362,12 @@ def _find_offline_base(year: int, grand_prix: str, session_type: str = "R"):
     parquet). Quali files also end with '_laps.parquet', so the race scan
     must exclude the '_quali_' suffix explicitly to keep Race mode stable.
     """
+    target_round = next(
+        (rnd for (yr, rnd), label in ROUND_NAME_OVERRIDES.items()
+         if yr == year and label.lower() == str(grand_prix).lower()),
+        None,
+    )
+
     gp_clean = _ascii_fold(str(grand_prix).replace("Grand Prix", ""))
     canonical = _match_canonical(gp_clean)
     search_terms = {gp_clean}
@@ -370,6 +387,10 @@ def _find_offline_base(year: int, grand_prix: str, session_type: str = "R"):
         if session_type == "Q" and not is_quali:
             continue
         if session_type == "R" and is_quali:
+            continue
+        if target_round is not None:
+            if f_lower.startswith(f"{year}_{target_round:02d}_"):
+                return f.replace("_laps.parquet", "")
             continue
         if any(term in f_lower for term in search_terms):
             matched_base = f.replace("_laps.parquet", "")
