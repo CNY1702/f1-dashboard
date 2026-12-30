@@ -146,13 +146,12 @@ def _slug_sort_key(filename: str):
 def get_available_gps(selected_year: int):
     """Offline-first GP discovery over showcase_data/, with live schedule fallback.
 
-    Scans every {year}_*_laps.parquet file (excluding _quali_ files, which are
-    selected via the Session Type radio button) and includes each unique Grand
-    Prix in the dropdown. Sorted chronologically by round number when present
-    in the filename (2026_11_... through 2026_24_...); unnumbered/custom
-    showcase datasets (e.g. 2026_malaysia_laps.parquet) sort cleanly after the
-    numbered rounds. Numbered files also win over unnumbered duplicates of the
-    same race.
+    Scans every {year}_*_laps.parquet file and includes each unique Grand Prix
+    in the dropdown (no schedule or round cutoff filtering). The list is
+    sorted chronologically by round number when present in the filename
+    (2026_11_... through 2026_24_...); unnumbered/custom showcase datasets
+    (e.g. 2026_malaysia_laps.parquet) sort cleanly after the numbered rounds.
+    Numbered files also win over unnumbered duplicates of the same race.
     """
     entries = []  # (round_number, display_name)
     seen_rounds = {}
@@ -282,4 +281,291 @@ def load_laps(year: int, grand_prix: str, session_type: str = "R"):
         if df["PitInTime"].isna().all() and df["PitOutTime"].isna().all() and "Stint" in df.columns:
             stint_changed = df.groupby("Driver")["Stint"].diff().fillna(0) > 0
             df.loc[stint_changed, "PitOutTime"] = df.loc[stint_changed, "Time"]
-            pit_in_
+            pit_in_mask = stint_changed.shift(-1, fill_value=False) & (df["Driver"] == df["Driver"].shift(-1))
+            df.loc[pit_in_mask, "PitInTime"] = df.loc[pit_in_mask, "Time"]
+
+        return df
+    except Exception as e:
+        st.error(f"Parquet load error in load_laps: {e}")
+        return None
+
+
+@st.cache_data(show_spinner=False)
+def load_results(year: int, grand_prix: str, session_type: str = "R"):
+    """Return the pruned results DataFrame for the selected GP, or None."""
+    base = _find_offline_base(year, grand_prix, session_type=session_type)
+    if base is None:
+        return None
+    try:
+        df = _read_parquet(os.path.join(SHOWCASE_DIR, f"{base}_results.parquet"), RESULTS_COLUMNS)
+        for col in ("Q1", "Q2", "Q3"):
+            if col in df.columns and not pd.api.types.is_timedelta64_dtype(df[col]):
+                df[col] = pd.to_timedelta(pd.to_numeric(df[col], errors="coerce"), unit="s")
+        return df
+    except Exception:
+        return None
+
+
+@st.cache_data(show_spinner=False)
+def load_telemetry(year: int, grand_prix: str, session_type: str = "R"):
+    """Return the pruned telemetry DataFrame for the selected GP, or None."""
+    base = _find_offline_base(year, grand_prix, session_type=session_type)
+    if base is None:
+        return None
+    path = os.path.join(SHOWCASE_DIR, f"{base}_telemetry.parquet")
+    if not os.path.exists(path):
+        return None
+    try:
+        return _read_parquet(path, TELEMETRY_COLUMNS)
+    except Exception:
+        return None
+
+
+def _find_offline_base(year: int, grand_prix: str, session_type: str = "R"):
+    """Resolve a GP name to a deterministic offline base slug (or None).
+
+    Scans sorted(); numbered round files sort last and overwrite unnumbered
+    duplicates, so 2026_15_azerbaijan_* is preferred over 2026_azerbaijan_*.
+
+    session_type='R' matches only race files (2026_15_azerbaijan_laps.parquet);
+    session_type='Q' matches only quali files (2026_15_azerbaijan_quali_laps.
+    parquet). Quali files also end with '_laps.parquet', so the race scan
+    must exclude the '_quali_' suffix explicitly to keep Race mode stable.
+    """
+    gp_clean = _ascii_fold(str(grand_prix).replace("Grand Prix", ""))
+    canonical = _match_canonical(gp_clean)
+    search_terms = {gp_clean}
+    if canonical is not None:
+        search_terms.update(GP_ALIASES[canonical])
+        search_terms.add(canonical)
+
+    if not os.path.exists(SHOWCASE_DIR):
+        return None
+
+    matched_base = None
+    for f in sorted(os.listdir(SHOWCASE_DIR), key=_slug_sort_key):
+        f_lower = f.lower()
+        if not (f_lower.startswith(f"{year}_") and f_lower.endswith("_laps.parquet")):
+            continue
+        is_quali = "_quali_" in f_lower
+        if session_type == "Q" and not is_quali:
+            continue
+        if session_type == "R" and is_quali:
+            continue
+        if any(term in f_lower for term in search_terms):
+            matched_base = f.replace("_laps.parquet", "")
+    return matched_base
+
+
+# ---------------------------------------------------------------------------
+# Session facade: offline MockSession + live FastF1 in one interface
+# ---------------------------------------------------------------------------
+
+class SessionFacade:
+    """Uniform interface over offline Parquet data and live FastF1 sessions.
+
+    Laps are always loaded; results and telemetry load lazily and are cached
+    via module-level loaders, so unvisited tabs never pay for their data.
+    """
+
+    def __init__(self, year: int, grand_prix: str, source: str, live_session=None,
+                 session_type: str = "R"):
+        self.year = year
+        self.grand_prix = grand_prix
+        self.session_type = session_type
+        self.source = source  # "offline" or "live"
+        self._live = live_session
+        if live_session is not None:
+            self.laps = live_session.laps
+        else:
+            laps_df = load_laps(year, grand_prix, session_type=session_type)
+            if laps_df is None:
+                raise ValueError(
+                    f"No offline Parquet data found for {year} {grand_prix} "
+                    f"(session_type={session_type})"
+                )
+            from fastf1.core import Laps
+            self.laps = Laps(laps_df)
+
+    @property
+    def results(self):
+        if self._live is not None:
+            return self._live.results
+        if not hasattr(self, "_results"):
+            res = load_results(self.year, self.grand_prix, session_type=self.session_type)
+            self._results = res if res is not None else pd.DataFrame()
+        return self._results
+
+    @property
+    def telemetry(self):
+        if self._live is not None:
+            return self._live.telemetry
+        if not hasattr(self, "_telemetry"):
+            tel = load_telemetry(self.year, self.grand_prix, session_type=self.session_type)
+            self._telemetry = tel if tel is not None else pd.DataFrame()
+        return self._telemetry
+
+    @property
+    def event(self):
+        if self._live is not None:
+            return self._live.event
+        if not hasattr(self, "_event"):
+            base = _find_offline_base(self.year, self.grand_prix, session_type=self.session_type)
+            round_num = 1
+            if base:
+                for part in base.split("_"):
+                    if part.isdigit() and int(part) != self.year:
+                        round_num = int(part)
+                        break
+            self._event = {"RoundNumber": round_num}
+        return self._event
+
+    def get_round_number(self):
+        """RoundNumber as int, safe for both dict events and FastF1 Event objects."""
+        ev = self.event
+        try:
+            if hasattr(ev, "get"):  # plain dict (offline)
+                return int(ev.get("RoundNumber", 1))
+            return int(getattr(ev, "RoundNumber", 1))
+        except (TypeError, ValueError):
+            return 1
+
+    def get_driver_telemetry(self, driver_abbr):
+        """Best-effort telemetry for one driver (offline store or live session)."""
+        if self._live is not None:
+            try:
+                return self._live.get_driver_telemetry(driver_abbr)
+            except Exception:
+                return None
+        tel = self.telemetry
+        if tel is None or tel.empty or "Driver" not in tel.columns:
+            return None
+        driver_data = tel[tel["Driver"] == str(driver_abbr)]
+        if driver_data.empty:
+            return None
+        from fastf1.core import Telemetry
+        return Telemetry(driver_data)
+
+    @property
+    def is_offline(self):
+        return self._live is None
+
+
+def load_session(year: int, grand_prix: str, session_type: str = "R") -> tuple:
+    """Load the offline SessionFacade when Parquet data exists; otherwise fall
+    back to the live FastF1 session. Returns (facade, error_message).
+
+    session_type: 'R' (Race) or 'Q' (Qualifying). A GP whose Qualifying
+    hasn't been exported yet still loads when a live FastF1 qualifying
+    session is available; the returned (None, error) pair lets the app show
+    a dedicated "no quali data" message instead of breaking the GP list.
+
+    Deliberately NOT cached via st.cache_data: no session object (MockSession
+    or FastF1) passes through the pickling cache. Offline builds are cheap
+    because they only reference the individually cached pruned DataFrames, and
+    the result is memoized in st.session_state so sidebar widget reruns don't
+    rebuild it (live loads additionally reuse FastF1's own disk cache).
+    """
+    cache_key = (year, grand_prix, session_type)
+    cache = st.session_state.setdefault("_session_facade_cache", {})
+    if cache_key in cache:
+        return cache[cache_key]
+
+    result = (None, "Unknown load failure")
+    if _find_offline_base(year, grand_prix, session_type=session_type) is not None:
+        try:
+            result = (SessionFacade(year, grand_prix, source="offline",
+                                    session_type=session_type), None)
+        except Exception as e:
+            result = (None, str(e))
+    else:
+        import fastf1
+        try:
+            session = fastf1.get_session(year, grand_prix, session_type)
+            session.load(telemetry=True, laps=True, weather=False)
+            result = (SessionFacade(year, grand_prix, source="live", live_session=session,
+                                    session_type=session_type), None)
+        except Exception as e:
+            result = (None, str(e))
+
+    cache[cache_key] = result
+    return result
+
+
+# ---------------------------------------------------------------------------
+# External standings API
+# ---------------------------------------------------------------------------
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_standings_after_race(year: int, round_number: int):
+    """Fetch WDC/WCC standings from the Jolpica (Ergast) API.
+
+    raise_for_status() and explicit error classes let the caller distinguish
+    network/API failures from parsing problems; TTL keeps transient failures
+    from being cached for the app's lifetime.
+    """
+    try:
+        wdc_url = f"https://api.jolpi.ca/ergast/f1/{year}/{round_number}/driverStandings.json"
+        wcc_url = f"https://api.jolpi.ca/ergast/f1/{year}/{round_number}/constructorStandings.json"
+
+        wdc_res = requests.get(wdc_url, timeout=5)
+        wdc_res.raise_for_status()
+        wcc_res = requests.get(wcc_url, timeout=5)
+        wcc_res.raise_for_status()
+        wdc_json = wdc_res.json()
+        wcc_json = wcc_res.json()
+
+        driver_standings_list = wdc_json["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"]
+        wdc_data = [
+            {
+                "Pos": int(item["position"]),
+                "Driver": f"{item['Driver']['givenName']} {item['Driver']['familyName']}",
+                "Code": item["Driver"].get("code", item["Driver"]["familyName"][:3].upper()),
+                "Team": item["Constructors"][0]["name"],
+                "Points": float(item["points"]),
+                "Wins": int(item["wins"]),
+            }
+            for item in driver_standings_list
+        ]
+        df_wdc = pd.DataFrame(wdc_data)
+
+        constructor_standings_list = wcc_json["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"]
+        wcc_data = [
+            {
+                "Pos": int(item["position"]),
+                "Team": item["Constructor"]["name"],
+                "Points": float(item["points"]),
+                "Wins": int(item["wins"]),
+            }
+            for item in constructor_standings_list
+        ]
+        df_wcc = pd.DataFrame(wcc_data)
+        return df_wdc, df_wcc
+    except (requests.RequestException, KeyError, IndexError, ValueError):
+        return None, None
+
+
+# ---------------------------------------------------------------------------
+# Team colors
+# ---------------------------------------------------------------------------
+
+def get_team_color(team_name, fallback="#00D2BE"):
+    if team_name is None or (isinstance(team_name, float) and pd.isna(team_name)):
+        return fallback
+    for name, hex_code in OFFICIAL_CONSTRUCTOR_COLORS.items():
+        if name.lower() in str(team_name).lower():
+            return hex_code
+    return fallback
+
+
+def get_driver_color(session, driver_code, fallback="#FF1801"):
+    try:
+        results = session.results
+        if results is not None and not results.empty:
+            match = results[results["Abbreviation"] == str(driver_code)]
+            if not match.empty:
+                team = match.iloc[0].get("TeamName", "")
+                return get_team_color(team, fallback)
+    except Exception:
+        pass
+    return fallback
