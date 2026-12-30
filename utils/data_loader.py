@@ -504,3 +504,55 @@ def get_driver_color(driver_abbr: str, session=None) -> str:
                     if key.lower() in team.lower():
                         return color
     return "#FFFFFF"
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_standings_after_race(year: int, round_number: int):
+    """Fetch driver and constructor championship standings after a given round via Jolpica/Ergast API."""
+    driver_standings = pd.DataFrame()
+    constructor_standings = pd.DataFrame()
+    try:
+        r_drv = requests.get(
+            f"https://api.jolpi.ca/ergast/f1/{year}/{round_number}/driverStandings.json",
+            timeout=10,
+        )
+        if r_drv.ok:
+            lists = r_drv.json().get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+            if lists:
+                rows = []
+                for item in lists[0].get("DriverStandings", []):
+                    drv = item.get("Driver", {})
+                    con = item.get("Constructors", [{}])[0]
+                    rows.append({
+                        "Position": int(item.get("position", 0)),
+                        "Driver": drv.get("code", ""),
+                        "FullName": f"{drv.get('givenName', '')} {drv.get('familyName', '')}".strip(),
+                        "Team": con.get("name", ""),
+                        "Points": float(item.get("points", 0)),
+                        "Wins": int(item.get("wins", 0)),
+                    })
+                driver_standings = pd.DataFrame(rows)
+    except Exception:
+        pass
+
+    try:
+        r_con = requests.get(
+            f"https://api.jolpi.ca/ergast/f1/{year}/{round_number}/constructorStandings.json",
+            timeout=10,
+        )
+        if r_con.ok:
+            lists = r_con.json().get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+            if lists:
+                rows = []
+                for item in lists[0].get("ConstructorStandings", []):
+                    con = item.get("Constructor", {})
+                    rows.append({
+                        "Position": int(item.get("position", 0)),
+                        "Team": con.get("name", ""),
+                        "Points": float(item.get("points", 0)),
+                        "Wins": int(item.get("wins", 0)),
+                    })
+                constructor_standings = pd.DataFrame(rows)
+    except Exception:
+        pass
+
+    return driver_standings, constructor_standings
