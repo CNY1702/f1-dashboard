@@ -252,20 +252,14 @@ def _build_flag_overlay(grand_prix: str, year: int = None) -> str:
     flag_url = _get_flag_url(grand_prix, year)
     if not flag_url:
         return ""
-    gp_l = str(grand_prix).lower()
-    # Keep the Las Vegas / wide-flag look, nudge UAE right so the red stripe shows
-    if "abu dhabi" in gp_l:
-        bg_style = "background-size:cover; background-position:left center;"
-        mask = "linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.75) 55%, rgba(0,0,0,0) 100%)"
-    else:
-        bg_style = "background-size:75% auto; background-repeat:no-repeat; background-position:right center;"
-        mask = "linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 35%, rgba(0,0,0,0) 72%)"
     return (
         f'<div style="'
         f'position:absolute; top:0; right:0; bottom:0; width:46%; '
-        f'background-image:url(\'{flag_url}\'); {bg_style} '
+        f'background-image:url(\'{flag_url}\'); '
+        f'background-size:75% auto; background-repeat:no-repeat; background-position:right center; '
         f'opacity:0.32; '
-        f'-webkit-mask-image:{mask}; mask-image:{mask}; '
+        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 35%, rgba(0,0,0,0) 72%); '
+        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 35%, rgba(0,0,0,0) 72%); '
         f'pointer-events:none; z-index:0;'
         f'"></div>'
     )
