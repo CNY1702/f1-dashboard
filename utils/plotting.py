@@ -210,6 +210,60 @@ def apply_dark_theme(fig, height=None, showlegend=None):
 # Hero banner
 # ---------------------------------------------------------------------------
 
+GP_FLAG_CODES = {
+    "australian": "au", "australia": "au",
+    "chinese": "cn", "china": "cn",
+    "japanese": "jp", "japan": "jp",
+    "bahrain": "bh",
+    "saudi": "sa",
+    "miami": "us", "united states": "us", "las vegas": "us",
+    "canadian": "ca", "canada": "ca",
+    "monaco": "mc",
+    "barcelona": "es", "spanish": "es", "spain": "es", "madrid": "es",
+    "austrian": "at", "austria": "at",
+    "british": "gb", "great britain": "gb",
+    "belgian": "be", "belgium": "be",
+    "hungarian": "hu", "hungary": "hu",
+    "dutch": "nl",
+    "italian": "it", "italy": "it", "emilia": "it", "imola": "it",
+    "azerbaijan": "az",
+    "singapore": "sg",
+    "mexico": "mx",
+    "são paulo": "br", "sao paulo": "br", "brazil": "br",
+    "qatar": "qa",
+    "abu dhabi": "ae",
+    "portuguese": "pt", "portugal": "pt", "portimao": "pt",
+    "turkish": "tr", "türkiye": "tr", "turkiye": "tr", "turkey": "tr",
+}
+
+
+def _get_flag_url(grand_prix: str, year: int = None) -> str | None:
+    gp_l = str(grand_prix).lower()
+    if year == 2026 and "bahrain" in gp_l:
+        return "https://flagcdn.com/w640/my.png"  # 2026 Bahrain GP at Sepang
+    for key, code in GP_FLAG_CODES.items():
+        if key in gp_l:
+            return f"https://flagcdn.com/w640/{code}.png"
+    return None
+
+
+def _build_flag_overlay(grand_prix: str, year: int = None) -> str:
+    flag_url = _get_flag_url(grand_prix, year)
+    if not flag_url:
+        return ""
+    return (
+        f'<div style="'
+        f'position:absolute; top:0; right:0; bottom:0; width:55%; '
+        f'background-image:url(\'{flag_url}\'); '
+        f'background-size:cover; background-position:center; '
+        f'opacity:0.28; '
+        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.45) 45%, rgba(0,0,0,0) 100%); '
+        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.45) 45%, rgba(0,0,0,0) 100%); '
+        f'pointer-events:none; z-index:0;'
+        f'"></div>'
+    )
+
+
 def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
                      winner_team, winner_team_color, fastest_abbrev,
                      fastest_time_str, fastest_compound):
@@ -230,15 +284,19 @@ def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
             + (f' on {fastest_compound}' if fastest_compound and str(fastest_compound) != "nan" else "")
             + '</span>'
         )
+    flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
         f"""
-        <div class="race-hero">
-            <div class="hero-season">Formula 1 · {year} Season</div>
-            <div class="hero-title">{grand_prix}</div>
-            <div class="hero-facts">
-                <span class="fact">🏁 <b>{total_laps}</b> laps</span>
-                {winner_html}
-                {fastest_html}
+        <div class="race-hero" style="position:relative; overflow:hidden;">
+            {flag_html}
+            <div style="position:relative; z-index:1;">
+                <div class="hero-season">Formula 1 · {year} Season</div>
+                <div class="hero-title">{grand_prix}</div>
+                <div class="hero-facts">
+                    <span class="fact">🏁 <b>{total_laps}</b> laps</span>
+                    {winner_html}
+                    {fastest_html}
+                </div>
             </div>
         </div>
         """,
@@ -269,15 +327,19 @@ def render_quali_hero(grand_prix, year, pole_abbrev, pole_name, pole_team,
         cutoff_html = (
             f'<span class="fact">✂️ Q3 Cutoff <b>{q3_cutoff_str}</b></span>'
         )
+    flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
         f"""
-        <div class="race-hero quali-hero">
-            <div class="hero-season">Formula 1 · {year} Season · Qualifying</div>
-            <div class="hero-title">{grand_prix}</div>
-            <div class="hero-facts">
-                {pole_html}
-                {pole_lap_html}
-                {cutoff_html}
+        <div class="race-hero quali-hero" style="position:relative; overflow:hidden;">
+            {flag_html}
+            <div style="position:relative; z-index:1;">
+                <div class="hero-season">Formula 1 · {year} Season · Qualifying</div>
+                <div class="hero-title">{grand_prix}</div>
+                <div class="hero-facts">
+                    {pole_html}
+                    {pole_lap_html}
+                    {cutoff_html}
+                </div>
             </div>
         </div>
         """,
