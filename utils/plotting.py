@@ -253,12 +253,12 @@ def _build_flag_overlay(grand_prix: str, year: int = None) -> str:
         return ""
     return (
         f'<div style="'
-        f'position:absolute; top:0; right:0; bottom:0; width:55%; '
+        f'position:absolute; top:0; right:0; bottom:0; width:45%; '
         f'background-image:url(\'{flag_url}\'); '
-        f'background-size:cover; background-position:center; '
-        f'opacity:0.28; '
-        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.45) 45%, rgba(0,0,0,0) 100%); '
-        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.45) 45%, rgba(0,0,0,0) 100%); '
+        f'background-size:contain; background-repeat:no-repeat; background-position:right center; '
+        f'opacity:0.35; '
+        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 25%, rgba(0,0,0,0.4) 65%, rgba(0,0,0,0) 100%); '
+        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 25%, rgba(0,0,0,0.4) 65%, rgba(0,0,0,0) 100%); '
         f'pointer-events:none; z-index:0;'
         f'"></div>'
     )
@@ -272,7 +272,7 @@ def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
     winner_html = ""
     if winner_abbrev:
         winner_html = (
-            f'<span class="winner-chip">'
+            f'<span class="winner-chip" style="display:inline-flex; align-items:center; gap:6px; margin:0;">'
             f'<span class="badge" style="background:{color}"></span>'
             f'🏆 Winner <b>{winner_abbrev}</b>'
             f'</span>'
@@ -280,20 +280,21 @@ def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
     fastest_html = ""
     if fastest_abbrev:
         fastest_html = (
-            f'<span class="fact">🟣 Fastest Lap <b>{fastest_abbrev} {fastest_time_str}</b>'
+            f'<span class="fact" style="display:inline-flex; align-items:center; gap:6px; margin:0;">'
+            f'🟣 Fastest Lap <b>{fastest_abbrev} {fastest_time_str}</b>'
             + (f' on {fastest_compound}' if fastest_compound and str(fastest_compound) != "nan" else "")
             + '</span>'
         )
     flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
         f"""
-        <div class="race-hero" style="position:relative; overflow:hidden;">
+        <div class="race-hero" style="position:relative; overflow:hidden; background:linear-gradient(90deg, #0E1117 0%, #151922 100%) !important;">
             {flag_html}
             <div style="position:relative; z-index:1;">
                 <div class="hero-season">Formula 1 · {year} Season</div>
                 <div class="hero-title">{grand_prix}</div>
-                <div class="hero-facts">
-                    <span class="fact">🏁 <b>{total_laps}</b> laps</span>
+                <div class="hero-facts" style="display:flex; align-items:center; flex-wrap:wrap; gap:14px;">
+                    <span class="fact" style="display:inline-flex; align-items:center; gap:6px; margin:0;">🏁 <b>{total_laps}</b> laps</span>
                     {winner_html}
                     {fastest_html}
                 </div>
@@ -311,7 +312,7 @@ def render_quali_hero(grand_prix, year, pole_abbrev, pole_name, pole_team,
     pole_html = ""
     if pole_abbrev:
         pole_html = (
-            f'<span class="winner-chip">'
+            f'<span class="winner-chip" style="display:inline-flex; align-items:center; gap:6px; margin:0;">'
             f'<span class="badge" style="background:{color}"></span>'
             f'👑 Pole Sitter <b>{pole_abbrev}</b>'
             + (f' <span style="color:{TEXT_MUTED}">· {pole_team}</span>' if pole_team else "")
@@ -320,22 +321,24 @@ def render_quali_hero(grand_prix, year, pole_abbrev, pole_name, pole_team,
     pole_lap_html = ""
     if pole_lap_str:
         pole_lap_html = (
-            f'<span class="fact">⏱️ Pole Lap <b>{pole_abbrev} {pole_lap_str}</b></span>'
+            f'<span class="fact" style="display:inline-flex; align-items:center; gap:6px; margin:0;">'
+            f'⏱️ Pole Lap <b>{pole_abbrev} {pole_lap_str}</b></span>'
         )
     cutoff_html = ""
     if q3_cutoff_str:
         cutoff_html = (
-            f'<span class="fact">✂️ Q3 Cutoff <b>{q3_cutoff_str}</b></span>'
+            f'<span class="fact" style="display:inline-flex; align-items:center; gap:6px; margin:0;">'
+            f'✂️ Q3 Cutoff <b>{q3_cutoff_str}</b></span>'
         )
     flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
         f"""
-        <div class="race-hero quali-hero" style="position:relative; overflow:hidden;">
+        <div class="race-hero quali-hero" style="position:relative; overflow:hidden; background:linear-gradient(90deg, #0E1117 0%, #151922 100%) !important;">
             {flag_html}
             <div style="position:relative; z-index:1;">
                 <div class="hero-season">Formula 1 · {year} Season · Qualifying</div>
                 <div class="hero-title">{grand_prix}</div>
-                <div class="hero-facts">
+                <div class="hero-facts" style="display:flex; align-items:center; flex-wrap:wrap; gap:14px;">
                     {pole_html}
                     {pole_lap_html}
                     {cutoff_html}
