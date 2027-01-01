@@ -77,7 +77,7 @@ PAGE_CSS = f"""
         border-radius: 10px;
         padding: 10px 14px;
         margin-bottom: 6px;
-        min-height: 84px;
+        min-height: 98px;
         display: flex;
         flex-direction: column;
         justify-content: center;
