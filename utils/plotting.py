@@ -253,12 +253,12 @@ def _build_flag_overlay(grand_prix: str, year: int = None) -> str:
         return ""
     return (
         f'<div style="'
-        f'position:absolute; top:0; right:0; bottom:0; width:52%; '
+        f'position:absolute; top:0; right:0; bottom:0; width:46%; '
         f'background-image:url(\'{flag_url}\'); '
-        f'background-size:auto 135%; background-repeat:no-repeat; background-position:right center; '
-        f'opacity:0.32; '
-        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 40%, rgba(0,0,0,0) 95%); '
-        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 40%, rgba(0,0,0,0) 95%); '
+        f'background-size:cover; background-repeat:no-repeat; background-position:center; '
+        f'opacity:0.28; '
+        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 35%, rgba(0,0,0,0.15) 70%, rgba(0,0,0,0) 100%); '
+        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 35%, rgba(0,0,0,0.15) 70%, rgba(0,0,0,0) 100%); '
         f'pointer-events:none; z-index:0;'
         f'"></div>'
     )
