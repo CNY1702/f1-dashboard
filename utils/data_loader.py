@@ -550,12 +550,15 @@ def get_standings_after_race(year: int, round_number: int):
     from being cached for the app's lifetime.
     """
     try:
-        wdc_url = f"https://api.jolpi.ca/ergast/f1/{year}/{round_number}/driverStandings.json"
-        wcc_url = f"https://api.jolpi.ca/ergast/f1/{year}/{round_number}/constructorStandings.json"
+        # 2026 has a round-number offset in Jolpica vs. local showcase filenames
+        # (Las Vegas = 21, Qatar = 22, Abu Dhabi = 23 in Jolpica)
+        api_round = round_number - 2 if year == 2026 and round_number >= 23 else round_number
+        wdc_url = f"https://api.jolpi.ca/ergast/f1/{year}/{api_round}/driverStandings.json"
+        wcc_url = f"https://api.jolpi.ca/ergast/f1/{year}/{api_round}/constructorStandings.json"
 
-        wdc_res = requests.get(wdc_url, timeout=5)
+        wdc_res = requests.get(wdc_url, timeout=10)
         wdc_res.raise_for_status()
-        wcc_res = requests.get(wcc_url, timeout=5)
+        wcc_res = requests.get(wcc_url, timeout=10)
         wcc_res.raise_for_status()
         wdc_json = wdc_res.json()
         wcc_json = wcc_res.json()
