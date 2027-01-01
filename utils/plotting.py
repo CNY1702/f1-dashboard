@@ -77,6 +77,10 @@ PAGE_CSS = f"""
         border-radius: 10px;
         padding: 10px 14px;
         margin-bottom: 6px;
+        min-height: 84px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
     }}
     .insight-card .insight-title {{
         color: {TELEMETRY_CYAN};
