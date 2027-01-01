@@ -654,13 +654,13 @@ def render_track_tab():
         fig_incidents.update_yaxes(visible=False, showticklabels=False)
         fig_incidents.update_layout(
             template='plotly_dark',
-            height=175,
-            margin=dict(l=8, r=8, t=36, b=60),
+            height=195,
+            margin=dict(l=8, r=8, t=36, b=80),
             legend=dict(
                 title_text="",
                 orientation="h",
                 yanchor="top",
-                y=-0.65,
+                y=-0.85,
                 xanchor="center",
                 x=0.5,
             ),
