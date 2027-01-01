@@ -257,8 +257,8 @@ def _build_flag_overlay(grand_prix: str, year: int = None) -> str:
         f'background-image:url(\'{flag_url}\'); '
         f'background-size:75% auto; background-repeat:no-repeat; background-position:right center; '
         f'opacity:0.32; '
-        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 35%, rgba(0,0,0,0.15) 70%, rgba(0,0,0,0) 100%); '
-        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 35%, rgba(0,0,0,0.15) 70%, rgba(0,0,0,0) 100%); '
+        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 35%, rgba(0,0,0,0) 72%); '
+        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 35%, rgba(0,0,0,0) 72%); '
         f'pointer-events:none; z-index:0;'
         f'"></div>'
     )
