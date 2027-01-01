@@ -253,12 +253,12 @@ def _build_flag_overlay(grand_prix: str, year: int = None) -> str:
         return ""
     return (
         f'<div style="'
-        f'position:absolute; top:0; right:0; bottom:0; width:45%; '
+        f'position:absolute; top:0; right:0; bottom:0; width:52%; '
         f'background-image:url(\'{flag_url}\'); '
-        f'background-size:contain; background-repeat:no-repeat; background-position:right center; '
-        f'opacity:0.35; '
-        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 25%, rgba(0,0,0,0.4) 65%, rgba(0,0,0,0) 100%); '
-        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 25%, rgba(0,0,0,0.4) 65%, rgba(0,0,0,0) 100%); '
+        f'background-size:auto 135%; background-repeat:no-repeat; background-position:right center; '
+        f'opacity:0.32; '
+        f'-webkit-mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 40%, rgba(0,0,0,0) 95%); '
+        f'mask-image:linear-gradient(to left, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 40%, rgba(0,0,0,0) 95%); '
         f'pointer-events:none; z-index:0;'
         f'"></div>'
     )
@@ -288,6 +288,12 @@ def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
     flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
         f"""
+        <style>
+            .race-hero::before, .race-hero::after {{
+                display: none !important;
+                content: none !important;
+            }}
+        </style>
         <div class="race-hero" style="position:relative; overflow:hidden; background:linear-gradient(90deg, #0E1117 0%, #151922 100%) !important;">
             {flag_html}
             <div style="position:relative; z-index:1;">
@@ -333,6 +339,12 @@ def render_quali_hero(grand_prix, year, pole_abbrev, pole_name, pole_team,
     flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
         f"""
+        <style>
+            .race-hero::before, .race-hero::after {{
+                display: none !important;
+                content: none !important;
+            }}
+        </style>
         <div class="race-hero quali-hero" style="position:relative; overflow:hidden; background:linear-gradient(90deg, #0E1117 0%, #151922 100%) !important;">
             {flag_html}
             <div style="position:relative; z-index:1;">
@@ -348,7 +360,6 @@ def render_quali_hero(grand_prix, year, pole_abbrev, pole_name, pole_team,
         """,
         unsafe_allow_html=True,
     )
-
 
 # ---------------------------------------------------------------------------
 # Insight callouts
