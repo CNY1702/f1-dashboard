@@ -68,13 +68,13 @@ current_year = datetime.now().year
 
 year = st.sidebar.number_input(
     "Year",
-    min_value=2018,
+    min_value=2026,
     max_value=current_year,
     value=current_year,
     step=1,
 )
 
-st.sidebar.caption("⚠️ *Full telemetry and GPS data are only available from 2018 onward.*")
+st.sidebar.caption("⚠️ *Full telemetry and GPS data are only available from 2026 onward.*")
 
 available_gps, default_gp_idx = get_available_gps(year)
 
