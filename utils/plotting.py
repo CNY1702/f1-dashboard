@@ -234,6 +234,7 @@ GP_FLAG_CODES = {
     "abu dhabi": "ae",
     "portuguese": "pt", "portugal": "pt", "portimao": "pt",
     "turkish": "tr", "türkiye": "tr", "turkiye": "tr", "turkey": "tr",
+    "british": "gb", "great britain": "gb", "united kingdom": "gb", "uk": "gb",
 }
 
 
@@ -287,26 +288,15 @@ def render_race_hero(grand_prix, year, total_laps, winner_abbrev, winner_name,
         )
     flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
-        f"""
-        <style>
-            .race-hero::before, .race-hero::after {{
-                display: none !important;
-                content: none !important;
-            }}
-        </style>
-        <div class="race-hero" style="position:relative; overflow:hidden; background:linear-gradient(90deg, #0E1117 0%, #151922 100%) !important;">
-            {flag_html}
-            <div style="position:relative; z-index:1;">
-                <div class="hero-season">Formula 1 · {year} Season</div>
-                <div class="hero-title">{grand_prix}</div>
-                <div class="hero-facts" style="display:flex; align-items:center; flex-wrap:wrap; gap:14px;">
-                    <span class="fact" style="display:inline-flex; align-items:center; gap:6px; margin:0;">🏁 <b>{total_laps}</b> laps</span>
-                    {winner_html}
-                    {fastest_html}
-                </div>
-            </div>
-        </div>
-        """,
+        f'<div class="race-hero" style="position:relative; overflow:hidden; background:linear-gradient(100deg, #0B0E11 55%, #151922 100%);">'
+        f'{flag_html}'
+        f'<div style="position:relative; z-index:1;">'
+        f'<div class="hero-season">Formula 1 · {year} Season</div>'
+        f'<div class="hero-title">{grand_prix}</div>'
+        f'<div class="hero-facts" style="display:flex; align-items:center; flex-wrap:wrap; gap:14px;">'
+        f'<span class="fact" style="display:inline-flex; align-items:center; gap:6px; margin:0;">🏁 <b>{total_laps}</b> laps</span>'
+        f'{winner_html}{fastest_html}'
+        f'</div></div></div>',
         unsafe_allow_html=True,
     )
 
@@ -338,28 +328,17 @@ def render_quali_hero(grand_prix, year, pole_abbrev, pole_name, pole_team,
         )
     flag_html = _build_flag_overlay(grand_prix, year)
     st.markdown(
-        f"""
-        <style>
-            .race-hero::before, .race-hero::after {{
-                display: none !important;
-                content: none !important;
-            }}
-        </style>
-        <div class="race-hero quali-hero" style="position:relative; overflow:hidden; background:linear-gradient(90deg, #0E1117 0%, #151922 100%) !important;">
-            {flag_html}
-            <div style="position:relative; z-index:1;">
-                <div class="hero-season">Formula 1 · {year} Season · Qualifying</div>
-                <div class="hero-title">{grand_prix}</div>
-                <div class="hero-facts" style="display:flex; align-items:center; flex-wrap:wrap; gap:14px;">
-                    {pole_html}
-                    {pole_lap_html}
-                    {cutoff_html}
-                </div>
-            </div>
-        </div>
-        """,
+        f'<div class="race-hero quali-hero" style="position:relative; overflow:hidden; background:linear-gradient(100deg, #0B0E11 55%, #151922 100%);">'
+        f'{flag_html}'
+        f'<div style="position:relative; z-index:1;">'
+        f'<div class="hero-season">Formula 1 · {year} Season · Qualifying</div>'
+        f'<div class="hero-title">{grand_prix}</div>'
+        f'<div class="hero-facts" style="display:flex; align-items:center; flex-wrap:wrap; gap:14px;">'
+        f'{pole_html}{pole_lap_html}{cutoff_html}'
+        f'</div></div></div>',
         unsafe_allow_html=True,
     )
+
 
 # ---------------------------------------------------------------------------
 # Insight callouts
