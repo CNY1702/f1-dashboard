@@ -742,12 +742,12 @@ def render_telemetry_tab():
         driver_1 = st.selectbox("Primary Driver", drivers, index=default_idx)
 
     with col_d2:
-        compare_mode = st.checkbox("Compare with another driver", value=False)
         driver_2 = st.selectbox(
             "Comparison Driver", drivers,
             index=1 if len(drivers) > 1 else 0,
-            disabled=not compare_mode,
+            disabled=not st.session_state.get("compare_mode_tel", False),
         )
+        compare_mode = st.checkbox("Compare with another driver", value=False, key="compare_mode_tel")
 
     selected_lap_num = None
     if lap_mode == "Select by Lap Number":
@@ -867,7 +867,7 @@ def render_positions_tab():
     st.subheader("Lap-by-Lap Position Changes")
     pos_data = session.laps[['LapNumber', 'Driver', 'Position']].dropna().copy()
 
-    selected_drivers = st.multiselect("Highlight Drivers", drivers, default=drivers[:8] if len(drivers) >= 8 else drivers)
+    selected_drivers = st.multiselect("Highlight Drivers", drivers, default=drivers)
     filtered_pos = pos_data[pos_data['Driver'].isin(selected_drivers)]
 
     if filtered_pos.empty:
@@ -1076,8 +1076,6 @@ def render_standings_tab():
             )
             fig_wdc.update_layout(template="plotly_dark", showlegend=False)
             render_chart(fig_wdc)
-            with st.expander("View Full WDC Table"):
-                st.dataframe(df_wdc[["Pos", "Driver", "Team", "Points", "Wins"]], hide_index=True, width="stretch")
 
         with col_wcc:
             st.markdown("#### 🛠️ Constructors' Championship (WCC)")
@@ -1085,14 +1083,21 @@ def render_standings_tab():
                 fig_wcc = px.bar(
                     df_wcc.sort_values(by="Points", ascending=True),
                     x="Points", y="Team", orientation="h", text="Points",
-                    title="WCC Points", height=500, color="Points", color_continuous_scale="Reds",
+                    title="WCC Points", height=650, color="Points", color_continuous_scale="Reds",
                 )
                 fig_wcc.update_layout(template="plotly_dark", showlegend=False)
                 render_chart(fig_wcc)
-                with st.expander("View Full WCC Table"):
-                    st.dataframe(df_wcc[["Pos", "Team", "Points", "Wins"]], hide_index=True, width="stretch")
             else:
                 st.info("Constructor standings are unavailable for this round.")
+
+        exp_wdc, exp_wcc = st.columns(2)
+        with exp_wdc:
+            with st.expander("View Full WDC Table"):
+                st.dataframe(df_wdc[["Pos", "Driver", "Team", "Points", "Wins"]], hide_index=True, width="stretch")
+        with exp_wcc:
+            if df_wcc is not None and not df_wcc.empty:
+                with st.expander("View Full WCC Table"):
+                    st.dataframe(df_wcc[["Pos", "Team", "Points", "Wins"]], hide_index=True, width="stretch")
     else:
         st.info("Championship standings are unavailable for this round.")
 
