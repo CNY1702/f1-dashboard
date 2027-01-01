@@ -100,7 +100,7 @@ PAGE_CSS = f"""
 
     /* Race hero banner */
     .race-hero {{
-        background: linear-gradient(100deg, #0B0E11 55%, rgba(225,6,0,0.18) 100%);
+        background: linear-gradient(100deg, #0B0E11 55%, #151922 100%);
         border: 1px solid {OBSIDIAN_BORDER};
         border-left: 5px solid {F1_CRIMSON};
         border-radius: 14px;
