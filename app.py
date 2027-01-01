@@ -573,7 +573,9 @@ def render_track_tab():
             else:
                 st.warning("Insufficient telemetry or GPS data for one or both drivers.")
 
-    # --- RIGHT: COMPACT 2x2 STATS + INCIDENT TIMELINE ---
+    # --- RIGHT: COMPACT 2x2 STATS + INCIDENT SUMMARY ---
+    lap_status = None
+    incident_ranges = []
     with col_info:
         if 'TrackStatus' in session.laps.columns:
             lap_status = (
@@ -610,7 +612,6 @@ def render_track_tab():
             r2_c2.metric("Red Flags", fmt_laps(rf_laps), delta="Suspended" if rf_laps > 0 else "None", delta_color="off", border=True)
 
             neutralized = lap_status[lap_status['Event'] != "Clear / Green"].copy()
-            incident_ranges = []
             if not neutralized.empty:
                 neutralized['group'] = (
                     (neutralized['LapNumber'] != neutralized['LapNumber'].shift() + 1) |
@@ -624,37 +625,46 @@ def render_track_tab():
                     lap_label = f"Lap {start_l}" if start_l == end_l else f"Laps {start_l}–{end_l}"
                     incident_ranges.append(f"**{e_type}**: {lap_label}")
 
-            with st.expander("Incident Timeline", expanded=False):
-                if incident_ranges:
-                    st.markdown(" • " + "  \n • ".join(incident_ranges))
-                else:
-                    st.success("Clean race — no SC, VSC, or Red Flag interruptions.")
+            st.markdown("##### Race Incidents")
+            if incident_ranges:
+                st.markdown(" • " + "  \n • ".join(incident_ranges))
+            else:
+                st.caption("Clean race — no SC, VSC, or Red Flag interruptions.")
 
-                status_colors = {
-                    "Clear / Green": "#00D2BE",
-                    "Yellow Flag": "#FFF200",
-                    "Virtual Safety Car (VSC)": "#FF9900",
-                    "Safety Car (SC)": "#FF3333",
-                    "Red Flag": "#8B0000",
-                }
-                lap_status['Dummy'] = 1
-                fig_incidents = px.bar(
-                    lap_status,
-                    x='LapNumber',
-                    y='Dummy',
-                    color='Event',
-                    color_discrete_map=status_colors,
-                    title="Race Status by Lap",
-                    labels={'LapNumber': 'Lap Number'},
-                    height=130,
-                )
-                fig_incidents.update_yaxes(visible=False, showticklabels=False)
-                fig_incidents.update_layout(
-                    template='plotly_dark',
-                    margin=dict(l=8, r=8, t=30, b=8),
-                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                )
-                render_chart(fig_incidents)
+    # --- FULL-WIDTH INCIDENT TIMELINE BELOW THE MAP ---
+    if lap_status is not None and not lap_status.empty:
+        status_colors = {
+            "Clear / Green": "#00D2BE",
+            "Yellow Flag": "#FFF200",
+            "Virtual Safety Car (VSC)": "#FF9900",
+            "Safety Car (SC)": "#FF3333",
+            "Red Flag": "#8B0000",
+        }
+        lap_status['Dummy'] = 1
+        fig_incidents = px.bar(
+            lap_status,
+            x='LapNumber',
+            y='Dummy',
+            color='Event',
+            color_discrete_map=status_colors,
+            title="Race Status by Lap",
+            labels={'LapNumber': 'Lap Number'},
+            height=150,
+        )
+        fig_incidents.update_yaxes(visible=False, showticklabels=False)
+        fig_incidents.update_layout(
+            template='plotly_dark',
+            margin=dict(l=8, r=8, t=36, b=40),
+            legend=dict(
+                title_text="",
+                orientation="h",
+                yanchor="top",
+                y=-0.35,
+                xanchor="center",
+                x=0.5,
+            ),
+        )
+        render_chart(fig_incidents)
 
 
 # 2. STINTS & TIRES
