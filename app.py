@@ -456,200 +456,205 @@ render_race_hero(
     fastest_abbrev, fastest_time_str, fastest_compound,
 )
 
-# --- AUTO-GENERATED KEY TAKEAWAY CALLOUTS (3-column row beneath the hero) ---
+# --- COMPACT KEY TAKEAWAYS + INLINE GUIDE POPOVER ---
 top_speed_i, top_gainer_i, best_compound_i = compute_insights(session, drivers)
 if top_speed_i or top_gainer_i or best_compound_i:
-    st.markdown("#### 🎯 Race Key Takeaways")
-    render_insight_row(top_speed_i, top_gainer_i, best_compound_i)
+    col_ins, col_guide = st.columns([6, 1], vertical_alignment="center")
+    with col_ins:
+        render_insight_row(top_speed_i, top_gainer_i, best_compound_i)
+    with col_guide:
+        with st.popover("? Guide", use_container_width=True):
+            st.markdown(
+                f"**Speed Trace** — Peaks are straights ({TELEMETRY_CYAN}); dips are corners.\n\n"
+                "**Throttle / Brake** — 100% throttle = full power; brake bars mark heavy braking zones.\n\n"
+                "**Gear & Delta** — Negative delta means ahead of the comparison driver."
+            )
+            st.caption("Start with **Telemetry**, then explore Track Map heatmaps and Tire Degradation.")
 
-# --- ONBOARDING GUIDE FOR NEWCOMERS ---
-with st.expander("🌱 How to Read F1 Telemetry (New Here?)", expanded=False):
-    c_g1, c_g2, c_g3 = st.columns(3)
-    with c_g1:
-        st.markdown(
-            f"**📈 Speed Trace**\n\nThe top line is car speed along the lap. "
-            f"Peaks are straights ({TELEMETRY_CYAN}); dips are corners. "
-            f"Two overlapping traces show who carries more speed through each turn."
-        )
-    with c_g2:
-        st.markdown(
-            f"**🟢 Throttle / 🔴 Brake**\n\nThrottle shows how hard the right foot is pressed "
-            f"(100% = full power). Brake bars mark heavy braking zones — deeper, later braking "
-            f"usually wins the corner exit."
-        )
-    with c_g3:
-        st.markdown(
-            "**⚙️ Gear & Delta**\n\nGear steps show shift points. The delta line tells you "
-            "how far ahead (negative) or behind (positive) one driver is versus the other "
-            "at every point of the lap."
-        )
-    st.caption("💡 Start with the **Speed Telemetry** tab for lap traces, then explore Track Map heatmaps and Tire Degradation.")
-
-# --- TAB LAYOUT ---
+# --- MINIMALIST TAB LAYOUT ---
 tab_track, tab_stints, tab_telemetry, tab_positions, tab_deg, tab_standings, tab_teammates, tab_ideal = st.tabs([
-    "🗺️ Track Map", "🛞 Stints & Tires", "📈 Speed Telemetry", "🏁 Race Progression",
-    "🤖 Tire Degradation (ML)", "🏆 Standings", "👥 Teammate Battles", "⏱️ Ideal Lap"
+    "Track", "Tires", "Telemetry", "Positions",
+    "Degradation", "Standings", "Teammates", "Ideal Lap",
 ])
 
 
 @st.fragment(run_every=None)
 def render_track_tab():
-    st.subheader(f"Track Analysis - {grand_prix} ({year})")
-
-    # --- RACE NEUTRALIZATION & INCIDENT SUMMARY ---
-    if 'TrackStatus' in session.laps.columns:
-        lap_status = (
-            session.laps.groupby('LapNumber')['TrackStatus']
-            .agg(lambda s: s.value_counts().index[0] if not s.empty else '1')
-            .reset_index()
-        )
-        lap_status['TrackStatus'] = lap_status['TrackStatus'].astype(str)
-
-        def decode_status(code):
-            code_str = str(code)
-            if '5' in code_str: return "Red Flag"
-            if '4' in code_str: return "Safety Car (SC)"
-            if '6' in code_str or '7' in code_str: return "Virtual Safety Car (VSC)"
-            if '2' in code_str: return "Yellow Flag"
-            return "Clear / Green"
-
-        lap_status['Event'] = lap_status['TrackStatus'].apply(decode_status)
-
-        sc_laps = lap_status[lap_status['Event'] == "Safety Car (SC)"]['LapNumber'].nunique()
-        vsc_laps = lap_status[lap_status['Event'] == "Virtual Safety Car (VSC)"]['LapNumber'].nunique()
-        rf_laps = lap_status[lap_status['Event'] == "Red Flag"]['LapNumber'].nunique()
-        total_race_laps = int(lap_status['LapNumber'].max()) if not lap_status.empty else 0
-
-        c_i1, c_i2, c_i3, c_i4 = st.columns(4)
-        c_i1.metric("🏁 Total Race Laps", total_race_laps)
-        c_i2.metric("🚗 Safety Car (SC)", f"{sc_laps} Laps", delta="Neutralized" if sc_laps > 0 else "None", delta_color="inverse")
-        c_i3.metric("⚠️ Virtual Safety Car", f"{vsc_laps} Laps", delta="Neutralized" if vsc_laps > 0 else "None", delta_color="inverse")
-        c_i4.metric("🚩 Red Flags", f"{rf_laps} Laps", delta="Suspended" if rf_laps > 0 else "None", delta_color="inverse")
-
-        neutralized = lap_status[lap_status['Event'] != "Clear / Green"].copy()
-        incident_ranges = []
-        if not neutralized.empty:
-            neutralized['group'] = (
-                (neutralized['LapNumber'] != neutralized['LapNumber'].shift() + 1) |
-                (neutralized['Event'] != neutralized['Event'].shift())
-            ).cumsum()
-
-            for _, grp in neutralized.groupby('group'):
-                e_type = grp['Event'].iloc[0]
-                start_l = int(grp['LapNumber'].min())
-                end_l = int(grp['LapNumber'].max())
-                lap_label = f"Lap {start_l}" if start_l == end_l else f"Laps {start_l}–{end_l}"
-                incident_ranges.append(f"**{e_type}**: {lap_label}")
-
-        with st.expander("📋 View Race Neutralization & Incident Timeline", expanded=bool(incident_ranges)):
-            if incident_ranges:
-                st.markdown(" • " + "  \n • ".join(incident_ranges))
-            else:
-                st.success("Clean race: No Safety Car, VSC, or Red Flag interruptions recorded.")
-
-            status_colors = {
-                "Clear / Green": "#00D2BE",
-                "Yellow Flag": "#FFF200",
-                "Virtual Safety Car (VSC)": "#FF9900",
-                "Safety Car (SC)": "#FF3333",
-                "Red Flag": "#8B0000",
-            }
-            lap_status['Dummy'] = 1
-            fig_incidents = px.bar(
-                lap_status,
-                x='LapNumber',
-                y='Dummy',
-                color='Event',
-                color_discrete_map=status_colors,
-                title="Race Status by Lap",
-                labels={'LapNumber': 'Lap Number'},
-                height=140,
-            )
-            fig_incidents.update_yaxes(visible=False, showticklabels=False)
-            fig_incidents.update_layout(
-                template='plotly_dark',
-                margin=dict(l=10, r=10, t=35, b=10),
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            )
-            render_chart(fig_incidents)
-
-        st.markdown("---")
-
-    # --- TRACK MAP DISPLAY MODES ---
-    map_mode = st.radio(
-        "Display Mode",
-        ["Speed Heatmap", "Head-to-Head Track Dominance"],
-        horizontal=True,
+    # Default to Race Winner (or Fastest Lap) instead of alphabetical ALB
+    default_driver = (
+        winner_abbrev if winner_abbrev in drivers
+        else fastest_abbrev if fastest_abbrev in drivers
+        else (drivers[0] if drivers else None)
     )
+    default_idx = drivers.index(default_driver) if default_driver in drivers else 0
 
-    if map_mode == "Speed Heatmap":
-        map_driver = st.selectbox("Select Driver for Speed Heatmap", drivers, index=0)
-        lap_1, tel = get_telemetry_for_driver(session, map_driver)
+    col_map, col_info = st.columns([1.45, 1], gap="large")
 
-        if tel is not None and not tel.empty and "X" in tel.columns and "Y" in tel.columns:
-            fig_heatmap = px.scatter(
-                tel,
-                x="X",
-                y="Y",
-                color="Speed",
-                color_continuous_scale="Turbo",
-                title=f"Speed Heatmap: {map_driver} ({lap_time_str(lap_1)})",
-                labels={"Speed": "km/h"},
-            )
-            style_track_map(fig_heatmap)
-            render_chart(fig_heatmap)
-        elif tel is not None and not tel.empty:
-            st.warning(f"GPS Track map coordinates (X, Y) are unavailable for {map_driver}.")
+    # --- LEFT: TRACK MAP ABOVE THE FOLD ---
+    with col_map:
+        c_ctrl1, c_ctrl2 = st.columns([1.2, 1], vertical_alignment="bottom")
+        with c_ctrl1:
+            map_mode = st.segmented_control(
+                "View",
+                ["Speed Heatmap", "Dominance"],
+                default="Speed Heatmap",
+                label_visibility="collapsed",
+            ) or "Speed Heatmap"
+
+        if map_mode == "Speed Heatmap":
+            with c_ctrl2:
+                map_driver = st.selectbox(
+                    "Driver", drivers, index=default_idx, label_visibility="collapsed"
+                )
+            lap_1, tel = get_telemetry_for_driver(session, map_driver)
+
+            if tel is not None and not tel.empty and "X" in tel.columns and "Y" in tel.columns:
+                fig_heatmap = px.scatter(
+                    tel,
+                    x="X",
+                    y="Y",
+                    color="Speed",
+                    color_continuous_scale="Turbo",
+                    title=f"{map_driver} — {lap_time_str(lap_1)}",
+                    labels={"Speed": "km/h"},
+                )
+                style_track_map(fig_heatmap)
+                render_chart(fig_heatmap)
+            elif tel is not None and not tel.empty:
+                st.warning(f"GPS Track map coordinates (X, Y) are unavailable for {map_driver}.")
+            else:
+                st.warning(f"No lap or telemetry data available for {map_driver}.")
+
         else:
-            st.warning(f"No lap or telemetry data available for {map_driver}.")
+            with c_ctrl2:
+                dom_cols = st.columns(2)
+                dom_d1 = dom_cols[0].selectbox("Driver 1", drivers, index=default_idx, label_visibility="collapsed")
+                second_idx = 1 if default_idx == 0 and len(drivers) > 1 else 0
+                dom_d2 = dom_cols[1].selectbox("Driver 2", drivers, index=second_idx, label_visibility="collapsed")
 
-    else:
-        col_m1, col_m2 = st.columns(2)
-        dom_d1 = col_m1.selectbox("Driver 1 (Dominance)", drivers, index=0)
-        dom_d2 = col_m2.selectbox("Driver 2 (Dominance)", drivers, index=1 if len(drivers) > 1 else 0)
+            _, tel1 = get_telemetry_for_driver(session, dom_d1)
+            _, tel2 = get_telemetry_for_driver(session, dom_d2)
 
-        _, tel1 = get_telemetry_for_driver(session, dom_d1)
-        _, tel2 = get_telemetry_for_driver(session, dom_d2)
+            if (
+                tel1 is not None and tel2 is not None and not tel1.empty and not tel2.empty
+                and "X" in tel1.columns and "Y" in tel1.columns
+                and "Distance" in tel1.columns and "Distance" in tel2.columns
+                and "Speed" in tel1.columns and "Speed" in tel2.columns
+            ):
+                num_minisectors = 25
+                total_dist = max(tel1['Distance'].max(), tel2['Distance'].max())
+                sector_length = total_dist / num_minisectors
 
-        if (
-            tel1 is not None and tel2 is not None and not tel1.empty and not tel2.empty
-            and "X" in tel1.columns and "Y" in tel1.columns
-            and "Distance" in tel1.columns and "Distance" in tel2.columns
-            and "Speed" in tel1.columns and "Speed" in tel2.columns
-        ):
-            num_minisectors = 25
-            total_dist = max(tel1['Distance'].max(), tel2['Distance'].max())
-            sector_length = total_dist / num_minisectors
+                tel1 = tel1.copy()
+                tel2 = tel2.copy()
+                tel1['Minisector'] = (tel1['Distance'] // sector_length).astype(int)
+                tel2['Minisector'] = (tel2['Distance'] // sector_length).astype(int)
 
-            tel1 = tel1.copy()
-            tel2 = tel2.copy()
-            tel1['Minisector'] = (tel1['Distance'] // sector_length).astype(int)
-            tel2['Minisector'] = (tel2['Distance'] // sector_length).astype(int)
+                d1_avg = tel1.groupby('Minisector')['Speed'].mean()
+                d2_avg = tel2.groupby('Minisector')['Speed'].mean()
 
-            d1_avg = tel1.groupby('Minisector')['Speed'].mean()
-            d2_avg = tel2.groupby('Minisector')['Speed'].mean()
+                faster_driver = {
+                    sector: (dom_d1 if d1_avg.get(sector, 0) >= d2_avg.get(sector, 0) else dom_d2)
+                    for sector in range(num_minisectors)
+                }
+                tel1['FasterDriver'] = tel1['Minisector'].map(faster_driver)
 
-            faster_driver = {}
-            for sector in range(num_minisectors):
-                s1 = d1_avg.get(sector, 0)
-                s2 = d2_avg.get(sector, 0)
-                faster_driver[sector] = dom_d1 if s1 >= s2 else dom_d2
+                palette = {dom_d1: "#FF1801", dom_d2: "#00D2BE"}
+                fig_dom = px.scatter(
+                    tel1,
+                    x="X",
+                    y="Y",
+                    color="FasterDriver",
+                    color_discrete_map=palette,
+                    title=f"Minisector Dominance: {dom_d1} vs {dom_d2}",
+                )
+                style_track_map(fig_dom)
+                render_chart(fig_dom)
+            else:
+                st.warning("Insufficient telemetry or GPS data for one or both drivers.")
 
-            tel1['FasterDriver'] = tel1['Minisector'].map(faster_driver)
-
-            palette = {dom_d1: "#FF1801", dom_d2: "#00D2BE"}
-            fig_dom = px.scatter(
-                tel1,
-                x="X",
-                y="Y",
-                color="FasterDriver",
-                color_discrete_map=palette,
-                title=f"Minisector Track Dominance: {dom_d1} vs {dom_d2}",
+    # --- RIGHT: COMPACT 2x2 STATS + INCIDENT TIMELINE ---
+    with col_info:
+        if 'TrackStatus' in session.laps.columns:
+            lap_status = (
+                session.laps.groupby('LapNumber')['TrackStatus']
+                .agg(lambda s: s.value_counts().index[0] if not s.empty else '1')
+                .reset_index()
             )
-            style_track_map(fig_dom)
-            render_chart(fig_dom)
-        else:
-            st.warning("Insufficient telemetry or GPS data for one or both drivers.")
+            lap_status['TrackStatus'] = lap_status['TrackStatus'].astype(str)
+
+            def decode_status(code):
+                code_str = str(code)
+                if '5' in code_str: return "Red Flag"
+                if '4' in code_str: return "Safety Car (SC)"
+                if '6' in code_str or '7' in code_str: return "Virtual Safety Car (VSC)"
+                if '2' in code_str: return "Yellow Flag"
+                return "Clear / Green"
+
+            lap_status['Event'] = lap_status['TrackStatus'].apply(decode_status)
+
+            sc_laps = lap_status[lap_status['Event'] == "Safety Car (SC)"]['LapNumber'].nunique()
+            vsc_laps = lap_status[lap_status['Event'] == "Virtual Safety Car (VSC)"]['LapNumber'].nunique()
+            rf_laps = lap_status[lap_status['Event'] == "Red Flag"]['LapNumber'].nunique()
+            total_race_laps = int(lap_status['LapNumber'].max()) if not lap_status.empty else 0
+
+            def fmt_laps(n):
+                return f"{n} Lap" if n == 1 else f"{n} Laps"
+
+            r1_c1, r1_c2 = st.columns(2)
+            r1_c1.metric("Total Laps", total_race_laps, border=True)
+            r1_c2.metric("Safety Car", fmt_laps(sc_laps), delta="Neutralized" if sc_laps > 0 else "None", delta_color="off", border=True)
+
+            r2_c1, r2_c2 = st.columns(2)
+            r2_c1.metric("Virtual SC", fmt_laps(vsc_laps), delta="Neutralized" if vsc_laps > 0 else "None", delta_color="off", border=True)
+            r2_c2.metric("Red Flags", fmt_laps(rf_laps), delta="Suspended" if rf_laps > 0 else "None", delta_color="off", border=True)
+
+            neutralized = lap_status[lap_status['Event'] != "Clear / Green"].copy()
+            incident_ranges = []
+            if not neutralized.empty:
+                neutralized['group'] = (
+                    (neutralized['LapNumber'] != neutralized['LapNumber'].shift() + 1) |
+                    (neutralized['Event'] != neutralized['Event'].shift())
+                ).cumsum()
+
+                for _, grp in neutralized.groupby('group'):
+                    e_type = grp['Event'].iloc[0]
+                    start_l = int(grp['LapNumber'].min())
+                    end_l = int(grp['LapNumber'].max())
+                    lap_label = f"Lap {start_l}" if start_l == end_l else f"Laps {start_l}–{end_l}"
+                    incident_ranges.append(f"**{e_type}**: {lap_label}")
+
+            with st.expander("Incident Timeline", expanded=False):
+                if incident_ranges:
+                    st.markdown(" • " + "  \n • ".join(incident_ranges))
+                else:
+                    st.success("Clean race — no SC, VSC, or Red Flag interruptions.")
+
+                status_colors = {
+                    "Clear / Green": "#00D2BE",
+                    "Yellow Flag": "#FFF200",
+                    "Virtual Safety Car (VSC)": "#FF9900",
+                    "Safety Car (SC)": "#FF3333",
+                    "Red Flag": "#8B0000",
+                }
+                lap_status['Dummy'] = 1
+                fig_incidents = px.bar(
+                    lap_status,
+                    x='LapNumber',
+                    y='Dummy',
+                    color='Event',
+                    color_discrete_map=status_colors,
+                    title="Race Status by Lap",
+                    labels={'LapNumber': 'Lap Number'},
+                    height=130,
+                )
+                fig_incidents.update_yaxes(visible=False, showticklabels=False)
+                fig_incidents.update_layout(
+                    template='plotly_dark',
+                    margin=dict(l=8, r=8, t=30, b=8),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                )
+                render_chart(fig_incidents)
 
 
 # 2. STINTS & TIRES
